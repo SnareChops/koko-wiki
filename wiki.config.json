@@ -1,0 +1,10 @@
+{
+  "repo": "",
+  "branch": "main",
+  "contentDir": "content",
+  "emotes": {
+    "provider": "7tv",
+    "twitchId": "583268137",
+    "exclude": []
+  }
+}

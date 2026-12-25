@@ -1,0 +1,71 @@
+# Builds the wiki and publishes it to GitHub Pages.
+#
+#   pull request     -> install, unit tests, full build. Nothing is published. Making this check
+#                       "required" stops pages with invalid names (or a broken build) from merging.
+#   push to main     -> the same, then deploy the result to GitHub Pages.
+#   manual           -> "Run workflow" re-deploys main (e.g. after changing Pages settings).
+#
+# One-time setup: Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+#
+# The deployed site is only static files (index.html, JS/CSS, wiki/*). Node is needed here, to
+# BUILD the search index and bundle; it is not needed to serve or use the site.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # A newer push to the same PR/branch makes an older, still-running build pointless.
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      # Indexes content/, type-checks, and bundles. Fails on invalid page names or a malformed
+      # wiki.config.json. If wiki.config.json leaves "repo" empty, the build uses this repository,
+      # so "Submit" on the deployed site targets the repo that hosts it.
+      - name: Build
+        run: npm run build
+
+      - name: Upload site
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # to publish
+      id-token: write # lets Pages verify the deployment came from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Deploys run one at a time and are never cancelled half-way: a newer deploy waits its turn.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

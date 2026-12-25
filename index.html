@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KokoWiki</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <script>
+    // Relative URLs need the directory form of the address ("/wiki" -> "/wiki/"); some static
+    // servers don't redirect for us.
+    if (!/\/$|\.html?$/.test(location.pathname)) location.replace(location.pathname + '/' + location.search + location.hash);
+  </script>
+  <script>
+    // Paint the saved theme before the bundle loads (no flash of the wrong colours). Mirrors
+    // src/theme.ts; unknown or "system" falls back to the OS preference there and here.
+    try {
+      var t = (JSON.parse(localStorage.getItem('kokowiki:settings') || '{}') || {}).theme;
+      if (!/^[a-z][a-z0-9-]*$/.test(t) || t === 'system') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

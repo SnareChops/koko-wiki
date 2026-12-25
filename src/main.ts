@@ -1,0 +1,460 @@
+import './style.css';
+import { renderMarkdown } from './render.ts';
+import { search, loadSearch, setDraftOverlay, type Hit } from './search.ts';
+import { DraftStore, statusOf, type DraftStatus } from './drafts.ts';
+import { mountEditor, type PageHost } from './editor.ts';
+import { createReviewDialog } from './changes.ts';
+import { openSettings } from './settings.ts';
+import { installTheme } from './theme.ts';
+import { mountSettingsMenu } from './settings-menu.ts';
+import { openVimConfigDialog } from './vim-config-dialog.ts';
+import { parseConfig } from './github.ts';
+import { makeDoc, slugify, validatePageId } from './page-info.ts';
+import { parseRoute, routeHash } from './route.ts';
+import { mediaUrl } from './media.ts';
+import { buildNameIndex, resolveName, type NameIndex } from './names.ts';
+import { EmoteStore, EmoteTable, parseEmoteConfig } from './emotes.ts';
+import type { Manifest, PageMeta } from './search-options.ts';
+
+// Everything the site fetches is relative to the document, and pages are hash routes, so the
+// built files work from any directory of any static server. See src/route.ts.
+const ASSETS = '';
+// Static servers rarely send Cache-Control, so browsers fall back to heuristic caching and could
+// mix pages, manifest and index from different deploys. 'no-cache' = always revalidate
+// (usually a cheap 304); the hashed JS/CSS bundles stay cached normally.
+const FRESH: RequestInit = { cache: 'no-cache' };
+const app = document.getElementById('app')!;
+
+const esc = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const pageUrl = (id: string) => routeHash(id);
+
+app.innerHTML = `
+  <header>
+    <a class="brand" href="#/">KokoWiki</a>
+    <button type="button" class="mode-toggle" aria-pressed="false" title="Turn edit mode on or off">✎ Edit mode</button>
+    <div class="search">
+      <input type="search" placeholder="Search…  ( / )" autocomplete="off" aria-label="Search" />
+      <ul class="results" hidden></ul>
+    </div>
+    <div id="settings-root"></div>
+  </header>
+  <div class="editbar" hidden>
+    <span class="editbar-msg"></span>
+    <span class="spacer"></span>
+    <button type="button" class="primary" data-act="review">Review &amp; submit <span class="count">0</span></button>
+  </div>
+  <p class="banner warn" id="no-persist" hidden>Drafts can't be stored by this browser (private mode?), so edits will be lost when the tab closes.</p>
+  <div class="layout">
+    <aside>
+      <nav class="pages" aria-label="Pages"></nav>
+      <form class="new-page">
+        <input name="id" placeholder="New page, e.g. guides/setup" aria-label="New page name" autocomplete="off" />
+        <button type="submit">Create</button>
+        <p class="error" role="alert" hidden></p>
+      </form>
+    </aside>
+    <main></main>
+  </div>`;
+
+// Browser-local preferences (theme, vim keys). Remembered across visits; see src/settings.ts.
+const settings = openSettings();
+installTheme(settings);
+mountSettingsMenu(app.querySelector<HTMLElement>('#settings-root')!, settings, {
+  vimConfig: () => openVimConfigDialog(settings),
+});
+
+const nav = app.querySelector<HTMLElement>('nav')!;
+const main = app.querySelector<HTMLElement>('main')!;
+const input = app.querySelector<HTMLInputElement>('.search input')!;
+const results = app.querySelector<HTMLUListElement>('.results')!;
+const countEl = app.querySelector<HTMLElement>('.count')!;
+const modeToggle = app.querySelector<HTMLButtonElement>('.mode-toggle')!;
+const editbar = app.querySelector<HTMLElement>('.editbar')!;
+const editbarMsg = app.querySelector<HTMLElement>('.editbar-msg')!;
+const reviewBtn = app.querySelector<HTMLButtonElement>('[data-act="review"]')!;
+const newForm = app.querySelector<HTMLFormElement>('.new-page')!;
+
+// ---------------------------------------------------------------- data
+
+// Drafts are scoped to the directory the site is served from (several wikis can share an origin).
+const store = await DraftStore.open(new URL('.', location.href).pathname);
+app.querySelector<HTMLElement>('#no-persist')!.hidden = store.persistent;
+
+const manifest: Manifest = await (await fetch(`${ASSETS}wiki/manifest.json`, FRESH)).json();
+const knownIds = new Set(manifest.pages.map((p) => p.id));
+
+const rawConfig: unknown = await fetch(`${ASSETS}wiki/config.json`, FRESH).then((r) => (r.ok ? r.json() : null), () => null).catch(() => null);
+const config = parseConfig(rawConfig);
+
+// Emotes work like they do in chat apps: this browser asks 7TV for the channel's emote set, remembers
+// it (refreshed daily), and loads the pictures from 7TV. Nothing about them is stored on this site.
+const emoteConfig = parseEmoteConfig((rawConfig as { emotes?: unknown } | null)?.emotes);
+const emoteStore = emoteConfig
+  ? new EmoteStore(emoteConfig, { storage: (() => { try { return localStorage; } catch { return null; } })(), fetch: (...a) => fetch(...a), now: Date.now })
+  : null;
+const NO_EMOTES = new EmoteTable([]);
+/** The emotes to show right now: none if the visitor turned them off (and then 7TV is never contacted). */
+const emoteTable = (): EmoteTable => (emoteStore && settings.get().emotes ? emoteStore.table : NO_EMOTES);
+const emoteListeners = new Set<() => void>();
+function emotesChanged() {
+  for (const cb of [...emoteListeners]) cb(); // an open editor redraws its preview
+  if (!editMode) { // reading: redraw the page in place, without losing the scroll position
+    const y = window.scrollY;
+    void showRoute().then(() => window.scrollTo(0, y));
+  }
+}
+emoteStore?.subscribe(emotesChanged);
+if (settings.get().emotes) void emoteStore?.refresh();
+let emotesWereOn = settings.get().emotes;
+settings.subscribe((s) => {
+  if (s.emotes === emotesWereOn) return;
+  emotesWereOn = s.emotes;
+  if (s.emotes) void emoteStore?.refresh();
+  emotesChanged();
+});
+
+// Edit mode is site-wide: while on, every page you open is shown in the editor. It is remembered
+// per site directory, so a reload (or tomorrow) picks up where you were.
+const MODE_KEY = `kokowiki:editmode:${new URL('.', location.href).pathname}`;
+let editMode = (() => { try { return localStorage.getItem(MODE_KEY) === '1'; } catch { return false; } })();
+
+/** What the site serves right now. null = no such page; rejects on network/server errors. */
+const liveCache = new Map<string, Promise<string | null>>();
+function live(id: string): Promise<string | null> {
+  // The manifest lists every page the site has, so unknown ids need no request (and no 404 noise).
+  if (validatePageId(id) || !knownIds.has(id)) return Promise.resolve(null);
+  let p = liveCache.get(id);
+  if (!p) {
+    p = fetch(`${ASSETS}wiki/content/${id}.md`, FRESH).then((res) => {
+      // `vite dev` answers unknown paths with the app shell (200, text/html); static hosts send 404.
+      if (res.status === 404 || /html/i.test(res.headers.get('content-type') ?? '')) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status} loading ${id}`);
+      return res.text();
+    });
+    liveCache.set(id, p);
+    p.catch(() => liveCache.delete(id)); // don't cache failures
+  }
+  return p;
+}
+
+// Images and audio. A file the user just added exists only in their browser (shown through a local
+// blob: address); one the site serves is loaded from wiki/content/. Pages render the same either way.
+const liveMedia = new Set(manifest.media ?? []);
+const blobUrls = new Map<string, { blob: Blob; url: string }>();
+// A file you submitted stops being kept locally once the site itself serves it. Done before anything is
+// drawn, so no page ever points at a local copy that is about to be dropped.
+for (const m of store.listMedia()) {
+  if (m.submitted && liveMedia.has(m.path)) await store.removeMedia(m.path);
+}
+function media(path: string): string | null {
+  const item = store.getMedia(path);
+  if (item) {
+    const cached = blobUrls.get(path);
+    if (cached?.blob === item.blob) return cached.url;
+    if (cached) URL.revokeObjectURL(cached.url);
+    const url = URL.createObjectURL(item.blob);
+    blobUrls.set(path, { blob: item.blob, url });
+    return url;
+  }
+  return liveMedia.has(path) ? mediaUrl(path, ASSETS) : null;
+}
+function releaseBlobUrls() {
+  for (const [path, v] of blobUrls) {
+    if (!store.getMedia(path)) {
+      URL.revokeObjectURL(v.url);
+      blobUrls.delete(path);
+    }
+  }
+}
+
+// [[Page name]] links: resolved from the titles of every page the user would see (the site's, plus
+// their drafts and pending pages), so a new page can be linked to as soon as it has a title.
+let nameIndexCache: NameIndex | null = null;
+const names = (name: string) => resolveName((nameIndexCache ??= buildNameIndex(mergedPages().filter((p) => !p.deleted))), name);
+
+const host: PageHost = {
+  store,
+  settings,
+  live,
+  media,
+  names,
+  emoteTable,
+  emotes: () => emoteTable().all,
+  onEmotes(cb) {
+    emoteListeners.add(cb);
+    return () => emoteListeners.delete(cb);
+  },
+  pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, title }) => ({ id, title })),
+  mediaPaths: () => [...new Set([...store.listMedia().map((m) => m.path), ...liveMedia])].sort(),
+  hasLiveMedia: (path) => liveMedia.has(path),
+  pageUrl,
+  go(url) {
+    if (location.hash === url) void showRoute();
+    else location.hash = url; // fires `hashchange`, which renders
+  },
+  edit(id) {
+    editMode = true;
+    persistMode();
+    renderChrome();
+    host.go(pageUrl(id));
+  },
+};
+
+let reviewOpen = false;
+const review = createReviewDialog(host, {
+  config,
+  onOpen() {
+    // Park the editor (its pending keystrokes are flushed first): the dialog may rewrite drafts
+    // when merging, and a live editor autosaving over the merge result would undo it.
+    reviewOpen = true;
+    unmountEditor?.();
+    unmountEditor = null;
+  },
+  onClose() {
+    reviewOpen = false;
+    void showRoute(true);
+  },
+});
+
+function persistMode() {
+  try { localStorage.setItem(MODE_KEY, editMode ? '1' : '0'); } catch { /* not remembered */ }
+}
+function setEditMode(on: boolean) {
+  editMode = on;
+  persistMode();
+  renderChrome();
+  void showRoute();
+}
+
+// ---------------------------------------------------------------- nav, counts, search overlay
+
+type NavStatus = DraftStatus | 'submitted';
+type NavPage = PageMeta & { status?: NavStatus; deleted?: boolean; note?: string };
+
+function mergedPages(): NavPage[] {
+  const pages = new Map<string, NavPage>(manifest.pages.map((p) => [p.id, p]));
+  for (const p of store.listPending()) {
+    const title = p.text === null ? (pages.get(p.id)?.title ?? p.id) : makeDoc(p.id, p.text).title;
+    pages.set(p.id, { id: p.id, title, status: 'submitted', deleted: p.text === null, note: `submitted in PR #${p.pr}` });
+  }
+  for (const d of store.list()) {
+    const status = statusOf(d);
+    const title = d.text === null ? (pages.get(d.id)?.title ?? d.id) : makeDoc(d.id, d.text).title;
+    pages.set(d.id, { id: d.id, title, status, deleted: status === 'deleted', note: `${status} (not yet submitted)` });
+  }
+  return [...pages.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function renderNav() {
+  const { id: current } = currentRoute();
+  nav.innerHTML =
+    '<ul>' +
+    mergedPages()
+      .map((p) => `<li><a data-id="${esc(p.id)}" class="${p.status ?? ''}${p.deleted ? ' deleted' : ''}${p.id === current ? ' current' : ''}"` +
+        ` href="${esc(pageUrl(p.id))}"${p.note ? ` title="${esc(p.note)}"` : ''}>${esc(p.title)}</a></li>`)
+      .join('') +
+    '</ul>';
+}
+
+/** Everything that depends on edit mode or the number of drafts: toggle, edit bar, counts. */
+function renderChrome() {
+  const n = store.size;
+  app.classList.toggle('editing', editMode);
+  modeToggle.setAttribute('aria-pressed', String(editMode));
+  editbar.hidden = !editMode && n === 0;
+  countEl.textContent = String(n);
+  const pageCount = store.list().length;
+  const fileCount = n - pageCount;
+  const what = [pageCount ? `${pageCount} page${pageCount === 1 ? '' : 's'}` : '', fileCount ? `${fileCount} file${fileCount === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+  countEl.hidden = n === 0;
+  reviewBtn.disabled = n === 0;
+  editbarMsg.textContent = editMode
+    ? n === 0
+      ? 'Edit mode is on. Change as many pages as you like: edits are saved on this device and submitted together.'
+      : `Edit mode is on. ${what} changed so far. Keep going, then submit them all at once.`
+    : `You have unsubmitted changes: ${what}.`;
+}
+
+function syncSearchOverlay() {
+  // Pending (submitted) pages first, then drafts on top: a draft of the same page wins.
+  const docs = new Map<string, ReturnType<typeof makeDoc>>();
+  const touched = new Set<string>();
+  for (const p of store.listPending()) {
+    touched.add(p.id);
+    if (p.text !== null) docs.set(p.id, makeDoc(p.id, p.text));
+  }
+  for (const d of store.list()) {
+    touched.add(d.id);
+    if (d.text !== null) docs.set(d.id, makeDoc(d.id, d.text));
+    else docs.delete(d.id);
+  }
+  setDraftOverlay([...docs.values()], touched);
+}
+
+// ---------------------------------------------------------------- routing
+
+const currentRoute = () => parseRoute(location.hash);
+
+let seq = 0; // each navigation bumps this; async work from an older one is discarded
+let unmountEditor: (() => void) | null = null;
+
+async function showRoute(keepScroll = false) {
+  const mine = ++seq;
+  unmountEditor?.();
+  unmountEditor = null;
+  const { id, anchor } = currentRoute();
+  renderNav();
+  try {
+    // In edit mode every (valid) page opens in the editor, except one marked for deletion,
+    // which is shown as such so it can be restored.
+    if (editMode && !validatePageId(id) && store.get(id)?.text !== null) {
+      const unmount = await mountEditor(main, id, host);
+      if (mine !== seq) return unmount();
+      unmountEditor = unmount;
+      document.title = `Editing ${id} · KokoWiki`;
+    } else {
+      await showPage(id, anchor, mine, keepScroll);
+    }
+  } catch (err) {
+    if (mine !== seq) return;
+    console.error(err);
+    main.innerHTML = `<h1>Couldn't load this page</h1><p>${esc(String(err instanceof Error ? err.message : err))}</p>
+      <p><button type="button" data-act="retry">Try again</button></p>`;
+  }
+}
+
+async function showPage(id: string, anchor: string, mine: number, keepScroll: boolean) {
+  const draft = store.get(id);
+  const pending = draft ? undefined : store.getPending(id);
+  // What to show: your draft, else the text you've submitted, else what the site serves.
+  const text = draft ? (draft.text ?? draft.base) : pending ? (pending.text ?? (await live(id))) : await live(id);
+  if (mine !== seq) return;
+
+  if (text === null || text === undefined) {
+    const err = validatePageId(id);
+    main.innerHTML = err
+      ? `<h1>Page not found</h1><p>"${esc(id)}" isn't a valid page name.</p>`
+      : `<h1>Page not found</h1><p>There is no page <code>${esc(id)}</code> yet.</p>
+         <p><button type="button" class="primary" data-act="enter-edit">Create it</button></p>`;
+    document.title = 'Not found · KokoWiki';
+    return;
+  }
+
+  const status = draft ? statusOf(draft) : null;
+  const deleted = status === 'deleted' || pending?.text === null;
+  let banner = '';
+  if (status === 'deleted') {
+    banner = `<div class="banner warn">This page is marked for deletion in your changes.
+      <button type="button" data-act="discard-draft" data-label="Restore">Restore</button></div>`;
+  } else if (status) {
+    banner = `<div class="banner">You're viewing your ${status === 'new' ? 'new page' : 'edited draft'}. It isn't submitted yet.
+      <button type="button" data-act="discard-draft" data-label="Discard draft">Discard draft</button></div>`;
+  } else if (pending) {
+    banner = `<div class="banner">${pending.text === null ? 'You submitted this page for deletion' : 'You submitted this version'} in
+      <a href="${esc(pending.url)}" target="_blank" rel="noopener noreferrer">pull request #${pending.pr}</a>. Everyone sees it once it is merged.
+      <button type="button" data-act="forget-pending" title="Stop showing the submitted version (use if the PR was closed without merging)">Forget</button></div>`;
+  }
+  const actions = status === 'deleted' || editMode ? '' : `<div class="page-actions"><button type="button" data-act="enter-edit">Edit</button></div>`;
+
+  main.innerHTML = `${banner}${actions}<div class="content${deleted ? ' dimmed' : ''}">${renderMarkdown(text, id, { media, names, emotes: emoteTable() })}</div>`;
+  document.title = `${main.querySelector('h1')?.textContent ?? id} · KokoWiki`;
+
+  const target = anchor ? document.getElementById(anchor) : null;
+  if (target) target.scrollIntoView();
+  else if (!keepScroll) window.scrollTo(0, 0);
+}
+
+main.addEventListener('click', async (e) => {
+  const btn = (e.target as HTMLElement).closest('button');
+  if (btn?.dataset.act === 'retry') void showRoute();
+  if (btn?.dataset.act === 'enter-edit') setEditMode(true);
+  if (btn?.dataset.act === 'forget-pending') await store.forgetPending(currentRoute().id);
+  if (btn?.dataset.act === 'discard-draft') {
+    const { id } = currentRoute();
+    if (btn.dataset.label === 'Restore' || confirm('Discard your draft of this page?')) await store.discard(id);
+  }
+});
+
+// Page links are plain `<a href="#/...">`, so the browser does the navigation; we just render.
+window.addEventListener('hashchange', () => void showRoute());
+results.addEventListener('click', (e) => {
+  if ((e.target as Element).closest('a')) results.hidden = true;
+});
+
+// Drafts changed (here or in another tab): refresh chrome; redraw the page unless an editor is
+// open (it owns the page while you type) or the review dialog is (it redraws on close).
+store.subscribe(() => {
+  nameIndexCache = null;
+  releaseBlobUrls();
+  renderNav();
+  renderChrome();
+  syncSearchOverlay();
+  if (!unmountEditor && !reviewOpen) void showRoute(true);
+});
+
+newForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const field = newForm.elements.namedItem('id') as HTMLInputElement;
+  const err = newForm.querySelector<HTMLElement>('.error')!;
+  const id = slugify(field.value);
+  const problem = validatePageId(id);
+  err.hidden = !problem;
+  err.textContent = problem ?? '';
+  if (problem) return;
+  field.value = '';
+  host.go(pageUrl(id)); // in edit mode a page that doesn't exist yet opens as a new page
+});
+
+modeToggle.addEventListener('click', () => setEditMode(!editMode));
+reviewBtn.addEventListener('click', () => review.open());
+
+// ---------------------------------------------------------------- search
+
+let queryId = 0;
+input.addEventListener('focus', () => void loadSearch(ASSETS));
+input.addEventListener('input', async () => {
+  const q = input.value.trim();
+  const mine = ++queryId;
+  if (!q) {
+    results.hidden = true;
+    return;
+  }
+  let hits: Hit[];
+  try {
+    hits = await search(ASSETS, q);
+  } catch {
+    results.innerHTML = '<li class="none">Search is unavailable right now.</li>';
+    results.hidden = false;
+    return;
+  }
+  if (mine !== queryId) return; // a newer keystroke superseded this query
+  results.innerHTML = hits.length
+    ? hits.map((h) => `<li><a href="${esc(pageUrl(h.id))}"><b>${esc(h.title)}</b>${h.draft ? ' <span class="chip modified">draft</span>' : ''}` +
+        `<span>${esc(h.excerpt)}</span></a></li>`).join('')
+    : '<li class="none">No results</li>';
+  results.hidden = false;
+});
+
+function isTyping(el: Element | null): boolean {
+  return !!el && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement ||
+    (el as HTMLElement).isContentEditable);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') results.hidden = true;
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !isTyping(document.activeElement)) {
+    e.preventDefault();
+    input.focus();
+  }
+});
+
+// ---------------------------------------------------------------- go
+
+renderChrome();
+syncSearchOverlay();
+await showRoute();
+
+// A page you submitted stops being "pending" once the site itself serves that text (PR merged and deployed).
+for (const p of store.listPending()) {
+  live(p.id).then((text) => (text === p.text ? store.forgetPending(p.id) : undefined), () => {});
+}

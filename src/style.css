@@ -1,0 +1,226 @@
+/*
+ * Themes. Every colour in this file comes from the variables below, so a theme is one block:
+ * add { id, label } to THEMES in settings.ts and a [data-theme="<id>"] block here. `color-scheme`
+ * makes built-in controls (inputs, scrollbars, dialogs) match. :root holds the light palette and
+ * is also what shows if a theme id is unknown.
+ */
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --fg: #1b1f24; --surface: #ffffff; --accent: #3b6fd4; --on-accent: #ffffff;
+  --ok: #2a9d4b; --warn: #d4880f; --danger: #c0392b; --info: #2a6fd4; --cursor: #ff9696;
+  --line: color-mix(in srgb, var(--fg) 18%, transparent);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14171c; --fg: #e4e7eb; --surface: #1d2127; --accent: #7aa2f7; --on-accent: #0d1117;
+  --ok: #5fcf80; --warn: #f0b04a; --danger: #ff7b6b; --info: #7aa2f7; --cursor: #c4a24a;
+}
+body { background: var(--bg); color: var(--fg); }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.6 system-ui, sans-serif; }
+a { color: var(--accent); }
+#app > header { display: flex; gap: 1rem; align-items: center; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
+.brand { font-weight: 700; text-decoration: none; color: inherit; }
+.search { position: relative; margin-left: auto; width: min(26rem, 60vw); }
+.search input { width: 100%; padding: .4rem .6rem; font: inherit; }
+.results { position: absolute; inset: 100% 0 auto; margin: .2rem 0 0; padding: 0; list-style: none; z-index: 10;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; max-height: 60vh; overflow: auto; }
+.results a { display: block; padding: .5rem .7rem; text-decoration: none; color: inherit; }
+.results a:hover { background: var(--line); }
+.results span { display: block; font-size: .85em; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.results .none { padding: .6rem .7rem; opacity: .7; }
+.layout { display: flex; gap: 2rem; max-width: 70rem; margin: 0 auto; padding: 1rem; }
+nav.pages ul { list-style: none; padding: 0; margin: 0; }
+nav.pages a { display: block; padding: .15rem .5rem; text-decoration: none; border-radius: 4px; }
+nav.pages a.current { background: var(--line); font-weight: 600; }
+main { flex: 1; min-width: 0; }
+pre { overflow: auto; padding: .8rem; background: var(--line); border-radius: 6px; }
+code { font-family: ui-monospace, monospace; }
+@media (max-width: 700px) { .layout { flex-direction: column; } aside { flex: none; } }
+
+/* ---- header / chrome ---- */
+.count { display: inline-block; min-width: 1.3em; padding: 0 .35em; border-radius: 1em; background: var(--accent); color: var(--on-accent); font-size: .8em; text-align: center; }
+aside { flex: 0 0 13rem; }
+aside nav.pages { flex: none; }
+nav.pages a.new::after { content: ' +'; color: var(--ok); font-weight: 700; }
+nav.pages a.modified::after { content: ' ●'; color: var(--warn); font-size: .7em; }
+nav.pages a.deleted { text-decoration: line-through; opacity: .6; }
+.new-page { margin-top: 1rem; display: grid; gap: .3rem; }
+.new-page input, .new-page button { font: inherit; padding: .3rem .5rem; }
+.error { color: var(--danger); margin: 0; font-size: .85em; }
+
+button { font: inherit; cursor: pointer; }
+/* Controls take their colours from the theme instead of the browser's defaults. */
+button, input:not([type="checkbox"]):not([type="radio"]), select, textarea {
+  color: var(--fg); background: var(--surface); border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); border-radius: 4px; }
+button { padding: .3rem .7rem; }
+button:hover:not(:disabled):not(.primary):not([aria-pressed="true"]) { background: color-mix(in srgb, var(--fg) 9%, var(--surface)); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button:disabled { cursor: not-allowed; opacity: .5; }
+button.primary, a.button.primary { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); border-radius: 4px; padding: .3rem .8rem; text-decoration: none; display: inline-block; }
+button.danger { color: var(--danger); }
+.spacer { flex: 1; }
+
+.banner { margin: 0 0 1rem; padding: .5rem .8rem; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.banner.warn, p.warn { background: color-mix(in srgb, var(--warn) 20%, transparent); padding: .5rem .8rem; border-radius: 6px; }
+#app > header + .banner { margin: 0; border-radius: 0; }
+.page-actions { float: right; font-size: .9em; }
+.content.dimmed { opacity: .55; }
+
+.chip { display: inline-block; padding: 0 .5em; border-radius: 1em; font-size: .75em; font-weight: 600; text-transform: uppercase; background: var(--line); }
+.chip.new { background: color-mix(in srgb, var(--ok) 30%, transparent); }
+.chip.modified { background: color-mix(in srgb, var(--warn) 30%, transparent); }
+.chip.deleted { background: color-mix(in srgb, var(--danger) 30%, transparent); }
+
+/* ---- editor ---- */
+.editor-bar { display: flex; gap: .5rem; align-items: center; margin-bottom: .6rem; flex-wrap: wrap; }
+.editor-bar .status { opacity: .7; font-size: .85em; }
+.editor-bar button { padding: .3rem .7rem; }
+.editor-panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; height: calc(100vh - 12.5rem); min-height: 22rem; }
+.editor-panes.no-preview { grid-template-columns: 1fr; }
+.editor-panes > * { min-height: 0; }
+.surface { height: 100%; }
+.editor textarea { width: 100%; height: 100%; resize: none; font: 14px/1.5 ui-monospace, monospace; padding: .7rem; tab-size: 2; }
+.preview { overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 0 1rem; }
+.preview[hidden] { display: none; }
+@media (max-width: 900px) {
+  .editor-panes { grid-template-columns: 1fr; height: auto; }
+  .surface { height: auto; }
+  .editor textarea, .cm-host .cm-editor { min-height: 50vh; }
+  .preview { max-height: 60vh; }
+}
+/* Edit mode uses the whole window: the reading width cap only suits view mode. */
+.editing .layout { max-width: none; padding: 1rem 1.5rem; }
+
+/* ---- changes dialog ---- */
+dialog.changes { width: min(48rem, 94vw); max-height: 86vh; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+dialog.changes::backdrop { background: rgb(0 0 0 / .45); }
+.changes-head { display: flex; align-items: center; justify-content: space-between; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
+.changes-head h2 { margin: 0; font-size: 1.1rem; }
+.changes-body { padding: .5rem 1rem; overflow: auto; max-height: 60vh; }
+.changes-foot { display: flex; gap: .5rem; padding: .6rem 1rem; border-top: 1px solid var(--line); }
+dialog.changes p.warn { margin: .5rem 1rem 0; }
+.change { border-bottom: 1px solid var(--line); padding: .5rem 0; }
+.change header { display: flex; gap: .5rem; align-items: center; }
+.change .stale { margin: .4rem 0 0; font-size: .85em; }
+pre.diff { padding: 0; font-size: 13px; line-height: 1.4; }
+pre.diff span { display: block; padding: 0 .6rem; white-space: pre-wrap; }
+pre.diff .add { background: color-mix(in srgb, var(--ok) 22%, transparent); }
+pre.diff .del { background: color-mix(in srgb, var(--danger) 22%, transparent); }
+pre.diff .gap { opacity: .5; text-align: center; }
+
+/* ---- edit mode ---- */
+.mode-toggle { font: inherit; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; }
+.mode-toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.editbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 1rem; align-items: center; padding: .45rem 1rem;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface)); border-bottom: 1px solid var(--line); font-size: .95em; }
+.editbar[hidden] { display: none; }
+.new-page { display: none; }
+.editing .new-page { display: grid; }
+nav.pages a.submitted::after { content: ' \2191'; color: var(--info); font-size: .8em; }
+.chip.pending { background: color-mix(in srgb, var(--info) 28%, transparent); }
+.chip.conflict { background: color-mix(in srgb, var(--danger) 30%, transparent); }
+
+/* ---- review & submit dialog ---- */
+dialog.changes[open] { display: flex; flex-direction: column; }
+.changes-body h3 { margin: .8rem 0 .2rem; font-size: .95rem; opacity: .8; }
+.changes-body .empty { opacity: .75; }
+.change.pending header { opacity: .85; }
+.submit { border-top: 1px solid var(--line); overflow: auto; }
+.submit-form { display: grid; gap: .5rem; padding: .7rem 1rem 0; }
+.submit-form label { display: grid; gap: .15rem; font-size: .9em; }
+.submit-form label.inline { display: flex; gap: .4rem; align-items: center; }
+.submit-form input[name], .submit-form textarea { font: inherit; padding: .35rem .5rem; width: 100%; }
+.submit-form input[type="checkbox"] { width: auto; }
+.token-help { font-size: .85em; }
+.token-help p { margin: .3rem 0; }
+.progress { padding: 0 1rem; min-height: 1.3em; font-size: .9em; opacity: .8; }
+.issues { padding: 0 1rem; }
+.issues .issue { margin: .35rem 0; padding: .4rem .6rem; border-radius: 6px; background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.issues .issue button { margin-left: .4rem; }
+.issues .error { color: var(--danger); font-weight: 600; }
+.success { margin: .3rem 1rem; padding: .5rem .7rem; border-radius: 6px; background: color-mix(in srgb, var(--ok) 22%, transparent); }
+.not-configured { margin: .7rem 1rem 0; }
+
+/* ---- settings menu ---- */
+.settings { position: relative; }
+.settings-btn { font: inherit; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 4px; background: transparent; color: inherit; }
+.settings .menu { position: absolute; right: 0; top: calc(100% + .3rem); z-index: 20; width: 17rem; padding: .6rem .8rem;
+  background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
+.settings .menu[hidden] { display: none; }
+.setting { display: grid; gap: .15rem; padding: .35rem 0; }
+.setting label { display: grid; gap: .2rem; font-size: .95em; }
+.setting label.inline { display: flex; gap: .5rem; align-items: center; }
+.setting select { font: inherit; padding: .25rem .4rem; }
+.setting small { opacity: .7; font-size: .8em; }
+.menu-note { margin: .4rem 0 0; padding-top: .4rem; border-top: 1px solid var(--line); font-size: .8em; opacity: .65; }
+
+/* ---- vim / CodeMirror editor ---- */
+.surface { min-width: 0; }
+.cm-host { height: 100%; }
+.cm-host .cm-editor { height: 100%; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); font: 14px/1.5 ui-monospace, monospace; }
+.cm-host .cm-editor.cm-focused { outline: 2px solid var(--accent); outline-offset: -1px; }
+.cm-host .cm-scroller { font: inherit; overflow: auto; }
+.cm-host .cm-content { padding: .7rem 0; caret-color: var(--fg); }
+.cm-host .cm-line { padding: 0 .7rem; }
+.cm-host .cm-cursor { border-left-color: var(--fg); }
+.cm-host .cm-editor .cm-fat-cursor { background: var(--cursor) !important; color: var(--bg); }
+.cm-host .cm-editor:not(.cm-focused) .cm-fat-cursor { background: none !important; outline: 1px solid var(--cursor); }
+.cm-host .cm-selectionBackground, .cm-host .cm-editor .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--accent) 35%, transparent) !important; }
+.cm-host .cm-panels { background: var(--surface); color: var(--fg); border-top: 1px solid var(--line); }
+.cm-host .cm-vim-panel { font-size: 13px; }
+.cm-host .cm-vim-panel input { color: inherit; border: none; background: transparent; }
+.cm-host .cm-searchMatch { background: color-mix(in srgb, var(--warn) 35%, transparent); }
+.cm-host .tok-heading { font-weight: 700; color: var(--accent); }
+.cm-host .tok-strong { font-weight: 700; }
+.cm-host .tok-emphasis { font-style: italic; }
+.cm-host .tok-link, .cm-host .tok-url { color: var(--info); }
+.cm-host .tok-monospace { color: var(--ok); }
+.cm-host .tok-quote, .cm-host .tok-comment, .cm-host .tok-meta { opacity: .75; }
+.cm-host .tok-processingInstruction, .cm-host .tok-contentSeparator { color: var(--warn); }
+
+/* ---- vim config ---- */
+.menu-link { margin-top: .3rem; padding: 0; border: none; background: none; color: var(--accent); text-decoration: underline; font-size: .9em; text-align: left; }
+.menu-link[hidden] { display: none; }
+dialog.vimconfig { width: min(40rem, 94vw); max-height: 86vh; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); }
+dialog.vimconfig::backdrop { background: rgb(0 0 0 / .45); }
+dialog.vimconfig[open] { display: flex; flex-direction: column; }
+.vimconfig .changes-body { display: flex; flex-direction: column; gap: .5rem; }
+.vc-hint { margin: .2rem 0; font-size: .9em; }
+.vc-help { font-size: .9em; }
+.vc-help pre { margin: .4rem 0 0; font-size: 13px; }
+.vc-surface { height: 40vh; min-height: 12rem; }
+.vc-errors { margin: 0; padding-left: 1.2rem; color: var(--warn); font-size: .85em; }
+.vc-errors:empty { display: none; }
+.vc-errors li.warning { color: var(--info); }
+.vc-status { margin-left: auto; align-self: center; font-size: .85em; opacity: .8; }
+
+/* ---- images and audio ---- */
+.content img, .preview img { max-width: 100%; height: auto; }
+.content audio, .preview audio { display: block; width: 100%; max-width: 32rem; margin: .5rem 0; }
+.media-missing { padding: 0 .4em; border: 1px dashed var(--warn); border-radius: 4px; color: var(--warn); font-size: .9em; }
+.editor-notice { margin: 0 0 .5rem; padding: .4rem .7rem; border-radius: 6px; background: color-mix(in srgb, var(--danger) 18%, transparent); font-size: .9em; }
+.editor-notice[hidden] { display: none; }
+.editor-notice span { display: block; }
+.editor-panes.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 4px; }
+.change.file .size { opacity: .7; font-size: .85em; }
+.change.file img.thumb { display: block; max-width: 12rem; max-height: 7rem; margin: .4rem 0; border: 1px solid var(--line); border-radius: 4px; }
+.change.file audio { display: block; width: 100%; max-width: 24rem; margin: .4rem 0; }
+
+/* ---- emotes and links by name ---- */
+img.emote { height: 1.75em; width: auto; vertical-align: middle; margin: -.2em .05em; display: inline; }
+.wikilink-missing { color: var(--danger); text-decoration: underline dotted; cursor: help; }
+
+/* ---- suggestions while typing ---- */
+.completion { position: fixed; z-index: 50; min-width: 14rem; max-width: min(30rem, calc(100vw - 8px)); max-height: 15rem; overflow-y: auto;
+  background: var(--surface); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: .2rem;
+  box-shadow: 0 6px 24px color-mix(in srgb, #000 28%, transparent); font-size: .92rem; }
+.completion[hidden] { display: none; }
+.completion .item { display: flex; align-items: center; gap: .5rem; padding: .25rem .5rem; border-radius: 4px; cursor: pointer; }
+.completion .item.sel { background: var(--accent); color: var(--on-accent); }
+.completion .label { white-space: nowrap; }
+.completion .detail { margin-left: auto; padding-left: .75rem; opacity: .65; font-size: .85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.completion img.emote { height: 1.6rem; width: auto; margin: 0; }
+.completion img.thumb { height: 1.6rem; width: 1.6rem; object-fit: cover; border-radius: 3px; }
+.completion .kind { font-size: .7em; text-transform: uppercase; letter-spacing: .04em; padding: 0 .35em; border: 1px solid currentColor; border-radius: 3px; opacity: .8; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
