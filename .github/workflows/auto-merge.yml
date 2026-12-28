@@ -1,0 +1,115 @@
+# Approves and squash-merges wiki-edit pull requests from trusted maintainers, then deploys.
+#
+# A PR is merged here only when ALL of these hold; otherwise this workflow does nothing and the PR
+# waits for a human, like any other:
+#   - its "Build and deploy" run (tests + full build) finished successfully
+#   - the author is listed in the repository variable TRUSTED_EDITORS (comma separated GitHub
+#     logins) AND still has write access to this repository
+#   - the PR branch lives in this repository (not a fork) and targets the default branch
+#   - every changed file is a wiki page or media file under content/ (nothing in src/, scripts/,
+#     .github/, wiki.config.json ... so a stolen token cannot ship code through this path)
+#   - the PR head is still the commit that was built (a newer push gets its own build + run)
+#
+# This workflow runs with write permissions from the default branch, so it must NEVER check out
+# or execute anything from the PR. It only talks to the GitHub API. Untrusted values (logins,
+# file names) are passed through environment variables, never pasted into shell code.
+#
+# Merges made with the built-in token do not start other workflows, so the last step asks for the
+# deploy explicitly (deploy.yml has a manual trigger).
+#
+# Setup (repo settings, done by the maintainer):
+#   - Variables -> TRUSTED_EDITORS = "alice,bob"
+#   - Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests"
+#   - Branch protection / ruleset on main: require a PR, 1 approval, the "build" check, dismiss
+#     stale approvals on new commits. (The bot's approval is the one approval for trusted PRs.)
+#   - "Allow auto-merge" is NOT needed: this workflow merges directly once the build is green.
+name: Auto-merge trusted wiki edits
+
+on:
+  workflow_run:
+    workflows: ["Build and deploy"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    # Only successful runs for pull requests whose branch is in this repository.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # merge the PR and delete its branch
+      pull-requests: write # approve
+      actions: write # start the deploy
+    concurrency:
+      group: auto-merge-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      TRUSTED: ${{ vars.TRUSTED_EDITORS }}
+      RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+      PR_NUMBERS: ${{ toJSON(github.event.workflow_run.pull_requests.*.number) }}
+    steps:
+      - name: Approve and merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          skip() { echo "::notice::Not auto-merging: $1"; exit 0; }
+
+          # Exactly one PR must belong to this run.
+          [[ "$(jq 'length' <<<"$PR_NUMBERS")" == "1" ]] || skip "run is not linked to exactly one pull request"
+          PR="$(jq -r '.[0]' <<<"$PR_NUMBERS")"
+          [[ "$PR" =~ ^[0-9]+$ ]] || skip "bad pull request number"
+
+          pr_json="$(gh api "repos/$REPO/pulls/$PR")"
+          field() { jq -r "$1" <<<"$pr_json"; }
+
+          [[ "$(field .state)" == "open" ]]                      || skip "PR is not open"
+          [[ "$(field .draft)" == "false" ]]                     || skip "PR is a draft"
+          [[ "$(field .head.sha)" == "$RUN_SHA" ]]               || skip "PR changed since it was built; its newer build will decide"
+          [[ "$(field .head.repo.full_name)" == "$REPO" ]]       || skip "PR comes from a fork"
+          [[ "$(field .base.ref)" == "$DEFAULT_BRANCH" ]]        || skip "PR does not target $DEFAULT_BRANCH"
+
+          # Trusted author: listed in TRUSTED_EDITORS and currently allowed to write here.
+          author="$(field .user.login)"
+          [[ "$author" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$ ]]   || skip "unexpected author login"
+          [[ -n "${TRUSTED// /}" ]]                              || skip "TRUSTED_EDITORS is empty or not set"
+          tr ',' '\n' <<<"$TRUSTED" | tr -d ' \r' | tr 'A-Z' 'a-z' | grep -qxF -- "$(tr 'A-Z' 'a-z' <<<"$author")" \
+            || skip "$author is not in TRUSTED_EDITORS"
+          perm="$(gh api "repos/$REPO/collaborators/$author/permission" --jq .permission)"
+          case "$perm" in admin|maintain|write) ;; *) skip "$author has '$perm' access, not write";; esac
+
+          # Content only: every changed file (and every rename source) is a wiki page or media file.
+          changed="$(field .changed_files)"
+          (( changed >= 1 && changed <= 300 )) || skip "PR changes $changed files (1 to 300 allowed)"
+          allowed='^content/([A-Za-z0-9._ -]+/)*[A-Za-z0-9._ -]+\.(md|png|jpg|jpeg|gif|webp|mp3|ogg|opus|wav|m4a)$'
+          seen=0
+          while IFS=$'\t' read -r status file previous; do
+            seen=$((seen + 1))
+            for f in "$file" "$previous"; do
+              [[ -z "$f" ]] && continue
+              [[ "$f" == *..* || "$f" == */.* ]] && skip "suspicious path in the PR"
+              [[ "$f" =~ $allowed ]] || skip "PR touches '$f', which is outside the wiki content"
+            done
+          done < <(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+                     --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv')
+          (( seen == changed )) || skip "could not list every changed file"
+
+          # Nobody pushed while we were checking.
+          [[ "$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" == "$RUN_SHA" ]] || skip "PR changed while checking"
+
+          echo "Approving and merging #$PR by $author ($changed files, all under content/)."
+          gh api -X POST "repos/$REPO/pulls/$PR/reviews" \
+            -f event=APPROVE -f commit_id="$RUN_SHA" \
+            -f body="Automatically approved: trusted editor, content-only change, build passed."
+
+          # --match-head-commit: merge only the commit that was built and checked.
+          gh pr merge "$PR" --repo "$REPO" --squash --delete-branch --match-head-commit "$RUN_SHA"
+
+          # Merges by the built-in token do not trigger the push workflow, so deploy explicitly.
+          gh workflow run deploy.yml --repo "$REPO" --ref "$DEFAULT_BRANCH"
