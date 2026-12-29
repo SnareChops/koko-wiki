@@ -9,7 +9,11 @@ import { installTheme } from './theme.ts';
 import { mountSettingsMenu } from './settings-menu.ts';
 import { openVimConfigDialog } from './vim-config-dialog.ts';
 import { parseConfig } from './github.ts';
-import { makeDoc, slugify, validatePageId } from './page-info.ts';
+import { makeDoc, searchTermsForId, slugify, validatePageId } from './page-info.ts';
+import type { PageOpsEnv } from './page-ops.ts';
+import { buildTree, foldersOf, labelOf, type TreeNode } from './nav-tree.ts';
+import { findTag, tagChip } from './tags.ts';
+import { tagOf } from './frontmatter.ts';
 import { parseRoute, routeHash } from './route.ts';
 import { mediaUrl } from './media.ts';
 import { buildNameIndex, resolveName, type NameIndex } from './names.ts';
@@ -173,8 +177,29 @@ function releaseBlobUrls() {
 let nameIndexCache: NameIndex | null = null;
 const names = (name: string) => resolveName((nameIndexCache ??= buildNameIndex(mergedPages().filter((p) => !p.deleted))), name);
 
+// What renaming/moving a page needs: the pages that exist for this user, and a cheap way to know
+// which of them might link somewhere (the build's link list) without reading them all.
+const pageOps: PageOpsEnv = {
+  pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, title }) => ({ id, title })),
+  taken: (id) => knownIds.has(id) || store.get(id) !== undefined || store.getPending(id) !== undefined,
+  hint(id) {
+    // The build's list is about the site's copy; a page the user changed (or submitted) must be read.
+    if (store.get(id) || store.getPending(id)) return null;
+    return manifest.links ? (manifest.links[id] ?? { names: [], pages: [] }) : null;
+  },
+  async load(id) {
+    const d = store.get(id);
+    if (d) return d.text === null ? null : { text: d.text, basis: d.base };
+    const pending = store.getPending(id);
+    if (pending) return pending.text === null ? null : { text: pending.text, basis: pending.text };
+    const text = await live(id);
+    return text === null ? null : { text, basis: text };
+  },
+};
+
 const host: PageHost = {
   store,
+  pageOps,
   settings,
   live,
   media,
@@ -235,27 +260,67 @@ type NavPage = PageMeta & { status?: NavStatus; deleted?: boolean; note?: string
 function mergedPages(): NavPage[] {
   const pages = new Map<string, NavPage>(manifest.pages.map((p) => [p.id, p]));
   for (const p of store.listPending()) {
-    const title = p.text === null ? (pages.get(p.id)?.title ?? p.id) : makeDoc(p.id, p.text).title;
-    pages.set(p.id, { id: p.id, title, status: 'submitted', deleted: p.text === null, note: `submitted in PR #${p.pr}` });
+    const doc = p.text === null ? null : makeDoc(p.id, p.text);
+    const title = doc?.title ?? pages.get(p.id)?.title ?? p.id;
+    const tag = doc ? doc.tag : (pages.get(p.id)?.tag ?? null);
+    pages.set(p.id, { id: p.id, title, ...(tag ? { tag } : {}), status: 'submitted', deleted: p.text === null, note: `submitted in PR #${p.pr}` });
   }
   for (const d of store.list()) {
     const status = statusOf(d);
-    const title = d.text === null ? (pages.get(d.id)?.title ?? d.id) : makeDoc(d.id, d.text).title;
-    pages.set(d.id, { id: d.id, title, status, deleted: status === 'deleted', note: `${status} (not yet submitted)` });
+    const doc = d.text === null ? null : makeDoc(d.id, d.text);
+    const title = doc?.title ?? pages.get(d.id)?.title ?? d.id;
+    const tag = doc ? doc.tag : (pages.get(d.id)?.tag ?? null);
+    pages.set(d.id, { id: d.id, title, ...(tag ? { tag } : {}), status, deleted: status === 'deleted', note: `${status} (not yet submitted)` });
   }
   return [...pages.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+// Folders in the sidebar open and close; which ones are open is remembered per site directory.
+const NAV_KEY = `kokowiki:navopen:${new URL('.', location.href).pathname}`;
+const navOpen = new Set<string>((() => {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(NAV_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+})());
+const saveNavOpen = () => { try { localStorage.setItem(NAV_KEY, JSON.stringify([...navOpen])); } catch { /* not remembered */ } };
+
+function navItem(n: TreeNode<NavPage>, current: string): string {
+  const p = n.page;
+  const tag = findTag(p?.tag ?? null);
+  const link = p
+    ? `<a data-id="${esc(p.id)}" class="${p.status ?? ''}${p.deleted ? ' deleted' : ''}${p.id === current ? ' current' : ''}"` +
+      ` href="${esc(pageUrl(p.id))}"${p.note ? ` title="${esc(p.note)}"` : ''}>${esc(p.title)}` +
+      `${tag ? `<span class="navtag ${tag.tone}" title="${esc(tag.label)}"></span><span class="sr-only"> (${esc(tag.label)})</span>` : ''}</a>`
+    : '';
+  if (n.children.length === 0) return `<li>${link}</li>`;
+  const open = navOpen.has(n.path);
+  const name = labelOf(n);
+  const label = p ? link : `<button type="button" class="folder-label" data-toggle="${esc(n.path)}">${esc(name)}</button>`;
+  return `<li class="folder${open ? ' open' : ''}"><div class="row">` +
+    `<button type="button" class="twisty" data-toggle="${esc(n.path)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(name)}"></button>${label}</div>` +
+    `<ul${open ? '' : ' hidden'}>${n.children.map((c) => navItem(c, current)).join('')}</ul></li>`;
+}
+
 function renderNav() {
   const { id: current } = currentRoute();
-  nav.innerHTML =
-    '<ul>' +
-    mergedPages()
-      .map((p) => `<li><a data-id="${esc(p.id)}" class="${p.status ?? ''}${p.deleted ? ' deleted' : ''}${p.id === current ? ' current' : ''}"` +
-        ` href="${esc(pageUrl(p.id))}"${p.note ? ` title="${esc(p.note)}"` : ''}>${esc(p.title)}</a></li>`)
-      .join('') +
-    '</ul>';
+  nav.innerHTML = `<ul>${buildTree(mergedPages()).map((n) => navItem(n, current)).join('')}</ul>`;
 }
+
+nav.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-toggle]');
+  if (!btn) return;
+  const path = btn.dataset.toggle!;
+  const open = !navOpen.has(path);
+  if (open) navOpen.add(path); else navOpen.delete(path);
+  saveNavOpen();
+  const li = btn.closest('li.folder')!;
+  li.classList.toggle('open', open);
+  li.querySelector<HTMLElement>(':scope > ul')!.hidden = !open;
+  const twisty = li.querySelector<HTMLElement>(':scope > .row > .twisty')!;
+  twisty.setAttribute('aria-expanded', String(open));
+  twisty.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${twisty.getAttribute('aria-label')!.replace(/^(Collapse|Expand) /, '')}`);
+});
 
 /** Everything that depends on edit mode or the number of drafts: toggle, edit bar, counts. */
 function renderChrome() {
@@ -304,6 +369,9 @@ async function showRoute(keepScroll = false) {
   unmountEditor?.();
   unmountEditor = null;
   const { id, anchor } = currentRoute();
+  const folders = foldersOf(id).filter((f) => !navOpen.has(f)); // show where the page is
+  for (const f of folders) navOpen.add(f);
+  if (folders.length > 0) saveNavOpen();
   renderNav();
   try {
     // In edit mode every (valid) page opens in the editor, except one marked for deletion,
@@ -324,6 +392,60 @@ async function showRoute(keepScroll = false) {
   }
 }
 
+/** The search results as list items (shared by the header search and the "page not found" screen). */
+const hitsHtml = (hits: Hit[]) =>
+  hits.map((h) => `<li><a href="${esc(pageUrl(h.id))}"><b>${esc(h.title)}</b>${h.draft ? ' <span class="chip modified">draft</span>' : ''}` +
+    `<span>${esc(h.excerpt)}</span></a></li>`).join('');
+
+/**
+ * An address that matches no page. The page may simply have been moved or renamed, so instead of a dead
+ * end we search for the name in the address and let the visitor pick the page they meant, or search again.
+ */
+function showNotFound(id: string) {
+  const invalid = validatePageId(id);
+  const terms = searchTermsForId(id);
+  main.innerHTML = `
+    <div class="notfound">
+      <h1>Page not found</h1>
+      <p>${invalid ? `"${esc(id)}" isn't a valid page name.` : `We couldn't find <code>${esc(id)}</code>.`}
+        It may have been moved or renamed, so here is a search for it:</p>
+      <form class="notfound-search" role="search">
+        <input type="search" name="q" value="${esc(terms)}" placeholder="Search the wiki…" autocomplete="off" aria-label="Search the wiki">
+      </form>
+      <p class="notfound-status" role="status" aria-live="polite"></p>
+      <ul class="notfound-results"></ul>
+      ${invalid ? '' : `<p class="notfound-create">Or start this page yourself: <button type="button" data-act="enter-edit">Create it</button></p>`}
+    </div>`;
+  document.title = 'Not found · KokoWiki';
+  const box = main.querySelector<HTMLInputElement>('.notfound-search input')!;
+  const list = main.querySelector<HTMLElement>('.notfound-results')!;
+  const status = main.querySelector<HTMLElement>('.notfound-status')!;
+  let latest = 0;
+  const run = async () => {
+    const mine = ++latest;
+    const q = box.value.trim();
+    if (!q) {
+      list.innerHTML = '';
+      status.textContent = '';
+      return;
+    }
+    status.textContent = 'Searching…';
+    let hits: Hit[];
+    try {
+      hits = await search(ASSETS, q);
+    } catch {
+      if (mine === latest) status.textContent = 'Search is unavailable right now.';
+      return;
+    }
+    if (mine !== latest || !box.isConnected) return; // typed on, or navigated away
+    list.innerHTML = hitsHtml(hits);
+    status.textContent = hits.length ? `${hits.length} possible match${hits.length === 1 ? '' : 'es'}. Is it one of these?` : `Nothing matches "${q}". Try other words.`;
+  };
+  box.addEventListener('input', () => void run());
+  main.querySelector('form')!.addEventListener('submit', (e) => { e.preventDefault(); void run(); });
+  void run();
+}
+
 async function showPage(id: string, anchor: string, mine: number, keepScroll: boolean) {
   const draft = store.get(id);
   const pending = draft ? undefined : store.getPending(id);
@@ -332,12 +454,7 @@ async function showPage(id: string, anchor: string, mine: number, keepScroll: bo
   if (mine !== seq) return;
 
   if (text === null || text === undefined) {
-    const err = validatePageId(id);
-    main.innerHTML = err
-      ? `<h1>Page not found</h1><p>"${esc(id)}" isn't a valid page name.</p>`
-      : `<h1>Page not found</h1><p>There is no page <code>${esc(id)}</code> yet.</p>
-         <p><button type="button" class="primary" data-act="enter-edit">Create it</button></p>`;
-    document.title = 'Not found · KokoWiki';
+    showNotFound(id);
     return;
   }
 
@@ -355,7 +472,10 @@ async function showPage(id: string, anchor: string, mine: number, keepScroll: bo
       <a href="${esc(pending.url)}" target="_blank" rel="noopener noreferrer">pull request #${pending.pr}</a>. Everyone sees it once it is merged.
       <button type="button" data-act="forget-pending" title="Stop showing the submitted version (use if the PR was closed without merging)">Forget</button></div>`;
   }
-  const actions = status === 'deleted' || editMode ? '' : `<div class="page-actions"><button type="button" data-act="enter-edit">Edit</button></div>`;
+  const tag = findTag(tagOf(text));
+  const chip = tagChip(tag);
+  const edit = status === 'deleted' || editMode ? '' : `<button type="button" data-act="enter-edit">Edit</button>`;
+  const actions = chip || edit ? `<div class="page-actions">${chip}${edit}</div>` : '';
 
   main.innerHTML = `${banner}${actions}<div class="content${deleted ? ' dimmed' : ''}">${renderMarkdown(text, id, { media, names, emotes: emoteTable() })}</div>`;
   document.title = `${main.querySelector('h1')?.textContent ?? id} · KokoWiki`;
@@ -429,10 +549,7 @@ input.addEventListener('input', async () => {
     return;
   }
   if (mine !== queryId) return; // a newer keystroke superseded this query
-  results.innerHTML = hits.length
-    ? hits.map((h) => `<li><a href="${esc(pageUrl(h.id))}"><b>${esc(h.title)}</b>${h.draft ? ' <span class="chip modified">draft</span>' : ''}` +
-        `<span>${esc(h.excerpt)}</span></a></li>`).join('')
-    : '<li class="none">No results</li>';
+  results.innerHTML = hits.length ? hitsHtml(hits) : '<li class="none">No results</li>';
   results.hidden = false;
 });
 

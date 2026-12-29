@@ -15,6 +15,7 @@
 
 import { mediaKindOf } from './media.ts'
 import { splitWikiLink } from './names.ts'
+import { stripFrontmatter } from './frontmatter.ts'
 
 // ---------------------------------------------------------------- escaping
 
@@ -214,7 +215,7 @@ export const parse = (markdown: string): string => {
   if (typeof markdown !== 'string') throw new TypeError('markdown must be a string')
   // normalize line endings
   // Also drop our private token characters up front so source text can never carry them anywhere.
-  const src = markdown.replace(/\r\n?/g, '\n').replace(/[\uE000\uE001]/g, '').trim()
+  const src = stripFrontmatter(markdown).replace(/\r\n?/g, '\n').replace(/[\uE000\uE001]/g, '').trim()
   if (src === '') return ''
   return renderBlocks(src.split('\n'), 0)
 }

@@ -7,6 +7,8 @@ import { indexOptions, type Manifest } from '../src/search-options.ts';
 import { makeDoc, validatePageId, type PageDoc } from '../src/page-info.ts';
 import { parseConfig } from '../src/github.ts';
 import { checkMediaFile, mediaKindOf, validateMediaPath } from '../src/media.ts';
+import { TAGS, findTag } from '../src/tags.ts';
+import { linkHint, type LinkHint } from '../src/page-ops.ts';
 import { buildNameIndex, duplicateTitles, extractWikiLinks, resolveName } from '../src/names.ts';
 import { parseEmoteConfig } from '../src/emotes.ts';
 
@@ -101,9 +103,15 @@ await writeFile(path.join(outDir, 'config.json'), JSON.stringify(config));
 const index = new MiniSearch(indexOptions);
 index.addAll(docs);
 
+const links: Record<string, LinkHint> = {};
+for (const [id, text] of sources) {
+  const hint = linkHint(id, text, extractWikiLinks(text));
+  if (hint.names.length > 0 || hint.pages.length > 0) links[id] = hint;
+}
 const manifest: Manifest = {
-  pages: docs.map(({ id, title }) => ({ id, title })),
+  pages: docs.map(({ id, title, tag }) => ({ id, title, ...(tag ? { tag } : {}) })),
   media: media.sort(),
+  links,
 };
 await mkdir(outDir, { recursive: true });
 await writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
@@ -124,6 +132,7 @@ for (const [id, text] of sources) {
     else if (r.status === 'ambiguous') warnings.push(`content/${id}.md: [[${name}]] matches several pages (${r.ids.join(', ')})`);
   }
 }
+for (const d of docs) if (d.tag !== null && findTag(d.tag) === null) warnings.push(`content/${d.id}.md: unknown tag "${d.tag}" (known: ${TAGS.map((t) => t.id).join(', ')})`);
 for (const w of warnings) console.warn(`wiki: warning: ${w}`);
 
 console.log(`wiki: ${docs.length} pages indexed (search index ${rawIndex.length} -> ${packed.length} bytes gzipped), ${media.length} media file${media.length === 1 ? '' : 's'}`);

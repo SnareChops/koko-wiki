@@ -1,5 +1,9 @@
 import { renderMarkdown } from './render.ts';
-import { defaultTitle } from './page-info.ts';
+import { defaultTitle, makeDoc, slugify } from './page-info.ts';
+import { askPageOp } from './page-op-dialog.ts';
+import { TAGS, findTag, tagChip } from './tags.ts';
+import { tagOf, withTag } from './frontmatter.ts';
+import { planMove, planRename, type PageEdit, type PageOpsEnv } from './page-ops.ts';
 import { MEDIA_ACCEPT, checkMediaFile, fingerprint, markdownFor, mediaPathFor, mimeOf } from './media.ts';
 import { parseRoute } from './route.ts';
 import type { NameResolution, NamedPage } from './names.ts';
@@ -28,6 +32,8 @@ export interface PageHost {
   onEmotes(cb: () => void): () => void;
   /** Every page that can be linked to, for the "[[" suggestions. */
   pages(): NamedPage[];
+  /** What renaming and moving pages needs to know about the site (see page-ops.ts). */
+  pageOps: PageOpsEnv;
   /** Every image/audio path that can be used (the site's and the user's unsubmitted files). */
   mediaPaths(): string[];
   pageUrl(id: string): string;
@@ -37,6 +43,14 @@ export interface PageHost {
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** "The page will be ... Links in 2 other pages will be updated: a, b." for the rename/move dialogs. */
+function describeEdits(edits: PageEdit[], lead: string): string {
+  if (edits.length === 0) return `${lead} No other page needs changing.`;
+  const shown = edits.slice(0, 6).map((e) => e.id).join(', ');
+  const more = edits.length > 6 ? ` and ${edits.length - 6} more` : '';
+  return `${lead} Links in ${edits.length} other page${edits.length === 1 ? '' : 's'} will be updated: ${shown}${more}.`;
+}
 
 const SAVE_DELAY = 400;
 const PREVIEW_DELAY = 120;
@@ -65,6 +79,10 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
         <button type="button" data-act="attach" title="Add an image or an audio file (or drop / paste one into the editor)">Add image / audio…</button>
         <input type="file" class="file-input" multiple accept="${MEDIA_ACCEPT}" hidden aria-label="Choose images or audio to add">
         <button type="button" data-act="preview" aria-controls="editor-preview"></button>
+        <label class="tag-pick" title="Mark the page, e.g. as needing an update. Shown at the top right of the page."><span>Tag</span>
+          <select class="tag-select" aria-label="Page tag"></select></label>
+        <button type="button" data-act="rename" title="Change this page's title; [[links]] to it are updated">Rename…</button>
+        <button type="button" data-act="move" title="Change this page's path (folder and file name); links to it are updated">Move…</button>
         <button type="button" data-act="revert">Revert page</button>
         <button type="button" data-act="delete" class="danger">Delete page</button>
       </div>
@@ -87,16 +105,42 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
   const fileInput = root.querySelector<HTMLInputElement>('.file-input')!;
   const previewBtn = root.querySelector<HTMLButtonElement>('[data-act="preview"]')!;
   const renderPreview = () => {
+    syncTag();
     if (preview.hidden) return; // collapsed: rendered again when it is shown
-    preview.innerHTML = renderMarkdown(surface.getValue(), id, { preview: true, media: host.media, names: host.names, emotes: host.emoteTable() });
+    const text = surface.getValue();
+    const chip = tagChip(findTag(tagOf(text)));
+    preview.innerHTML = (chip ? `<div class="page-actions">${chip}</div>` : '') +
+      renderMarkdown(text, id, { preview: true, media: host.media, names: host.names, emotes: host.emoteTable() });
   };
+  // The tag is the `tag:` line at the top of the page text; the menu and the text always agree.
+  const tagSelect = root.querySelector<HTMLSelectElement>('.tag-select')!;
+  const syncTag = () => {
+    const current = tagOf(surface.getValue());
+    const known = current === null || findTag(current) !== null;
+    tagSelect.innerHTML = '<option value="">None</option>' + TAGS.map((t) => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('') +
+      (known ? '' : `<option value="${esc(current!)}">Unknown: ${esc(current!)}</option>`);
+    tagSelect.value = current ?? '';
+  };
+  tagSelect.addEventListener('change', () => {
+    const text = surface.getValue();
+    const next = withTag(text, tagSelect.value || null);
+    if (next === text) return;
+    let p = 0; // change only what differs, so the rest of the text (and an undo history) is left alone
+    while (p < text.length && p < next.length && text[p] === next[p]) p++;
+    let s = 0;
+    while (s < text.length - p && s < next.length - p && text[text.length - 1 - s] === next[next.length - 1 - s]) s++;
+    surface.replaceRange(p, text.length - s, next.slice(p, next.length - s));
+    surface.focus();
+  });
   const updateStatus = () => {
     const d = store.get(id);
     status.textContent = d
       ? store.persistent ? 'Change saved on this device' : 'Change kept in memory only (will be lost on reload)'
       : basis === null ? 'New page: type something to start it' : 'No changes';
   };
+  let moved = false; // set once this page has been moved away: its editor must not save anything any more
   const commit = async () => {
+    if (moved) return;
     window.clearTimeout(saveTimer);
     saveTimer = undefined;
     await store.save(id, basis, surface.getValue());
@@ -111,6 +155,7 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
   const hooks: SurfaceHooks = {
     onChange() {
       completion?.update();
+      syncTag();
       status.textContent = 'Editing…';
       window.clearTimeout(previewTimer);
       previewTimer = window.setTimeout(renderPreview, PREVIEW_DELAY);
@@ -123,6 +168,7 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
   // swapped in (carrying over the text and cursor) when the setting is on.
   let surface: EditorSurface = createTextareaSurface(surfaceRoot, initial, hooks);
   let kind: 'text' | 'vim' = 'text';
+  syncTag();
   let cm: typeof import('./editor-cm.ts') | null = null;
   let swapId = 0;
   const syncKind = async () => {
@@ -255,6 +301,49 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
       surface.setValue(basis ?? template);
       renderPreview();
       updateStatus();
+    } else if (act === 'rename') {
+      await commit(); // the page list must know this page's current text first
+      const oldTitle = makeDoc(id, surface.getValue()).title;
+      const answer = await askPageOp({
+        heading: 'Rename page',
+        label: 'New title',
+        initial: oldTitle,
+        confirm: 'Rename',
+        help: 'The title is the first "# heading". Links written as [[' + oldTitle.replace(/[\[\]|]/g, '') + ']] to this page are changed to the new title, on every page that has one.',
+        plan: (title) => planRename(host.pageOps, id, oldTitle, title),
+        describe: (op, title) => describeEdits(op.edits, `The page will be called "${title.trim()}".`),
+      });
+      if (!answer) return;
+      cancelPending();
+      const next = answer.plan.self(surface.getValue());
+      surface.setValue(next);
+      await store.save(id, basis, next);
+      for (const e of answer.plan.edits) await store.save(e.id, e.basis, e.text);
+      renderPreview();
+      updateStatus();
+    } else if (act === 'move') {
+      if (id === 'index') return void alert('The home page cannot be moved.');
+      if (store.getPending(id)) return void alert('This page has changes that are waiting in a pull request. Move it after that has been merged.');
+      await commit();
+      const answer = await askPageOp({
+        heading: 'Move page',
+        label: 'New path',
+        initial: id,
+        confirm: 'Move',
+        help: 'Lowercase letters, digits, "-" and "_", with "/" for folders (like guides/setup). Links by title keep working; links by path are updated.',
+        plan: (value) => planMove(host.pageOps, id, slugify(value)),
+        describe: (op, value) => describeEdits(op.edits, `The page will be at "${slugify(value)}", and its old address will no longer exist.`),
+      });
+      if (!answer) return;
+      const target = slugify(answer.value);
+      cancelPending();
+      moved = true; // nothing may write this page's old text back
+      const text = answer.plan.self(surface.getValue());
+      await store.save(target, null, text);
+      if (basis === null) await store.discard(id); // it was only ever a draft: no file to delete
+      else await store.save(id, basis, null);
+      for (const e of answer.plan.edits) await store.save(e.id, e.basis, e.text);
+      host.go(host.pageUrl(target));
     } else if (act === 'delete') {
       if (id === 'index') return void alert('The home page cannot be deleted.');
       if (!confirm(basis === null ? 'Discard this new page?' : 'Mark this page for deletion?')) return;
