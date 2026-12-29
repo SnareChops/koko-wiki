@@ -9,7 +9,7 @@ import { parseConfig } from '../src/github.ts';
 import { checkMediaFile, mediaKindOf, validateMediaPath } from '../src/media.ts';
 import { TAGS, findTag } from '../src/tags.ts';
 import { linkHint, type LinkHint } from '../src/page-ops.ts';
-import { buildNameIndex, duplicateTitles, extractWikiLinks, resolveName } from '../src/names.ts';
+import { buildNameIndex, duplicateNames, extractWikiLinks, resolveName } from '../src/names.ts';
 import { parseEmoteConfig } from '../src/emotes.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -109,7 +109,7 @@ for (const [id, text] of sources) {
   if (hint.names.length > 0 || hint.pages.length > 0) links[id] = hint;
 }
 const manifest: Manifest = {
-  pages: docs.map(({ id, title, tag }) => ({ id, title, ...(tag ? { tag } : {}) })),
+  pages: docs.map(({ id, name, tag }) => ({ id, name, ...(tag ? { tag } : {}) })),
   media: media.sort(),
   links,
 };
@@ -124,7 +124,7 @@ await writeFile(path.join(outDir, 'search.bin'), packed);
 // warn about links that will show up as broken, and titles that make a name ambiguous.
 const nameIndex = buildNameIndex(docs);
 const warnings: string[] = [];
-for (const [title, ids] of duplicateTitles(docs)) warnings.push(`"${title}" is the title of ${ids.join(', ')}: [[${title}]] can't choose (link by path, e.g. [[${ids[0]}]])`);
+for (const [name, ids] of duplicateNames(docs)) warnings.push(`${ids.join(', ')} all have the file name "${name}": [[${name}]] can't choose (link by path, e.g. [[${ids[0]}]])`);
 for (const [id, text] of sources) {
   for (const name of new Set(extractWikiLinks(text))) {
     const r = resolveName(nameIndex, name);

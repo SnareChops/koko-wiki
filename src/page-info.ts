@@ -28,6 +28,15 @@ export function slugify(input: string): string {
     .replace(/^\/+|\/+$/g, '');
 }
 
+/**
+ * A page's NAME is its file name, shown with spaces and a capital: "guides/getting-started" is called
+ * "Getting started". It is what the sidebar and search results show and what [[links]] use. The
+ * "# heading" inside the article is just article text and may say something else.
+ */
+export function pageName(id: string): string {
+  return id === 'index' ? 'Home' : defaultTitle(id);
+}
+
 export function defaultTitle(id: string): string {
   const last = id.split('/').pop() ?? id;
   const words = last.replace(/[-_]+/g, ' ');
@@ -59,19 +68,10 @@ export function plainText(md: string): string {
     .trim();
 }
 
-/**
- * The page text with its title (first level-1 heading) changed; a page that gets its title from its
- * path has a heading added. Finds the heading exactly the way makeDoc does.
- */
-export function setTitle(md: string, title: string): string {
-  const first = /^#(\{[^}]*\})?([ \t]+)(.+?)(\r?)$/m;
-  if (first.test(md)) return md.replace(first, (_, attrs: string | undefined, gap: string, _old: string, cr: string) => `#${attrs ?? ''}${gap}${title}${cr}`);
-  return `# ${title}\n\n${md}`;
-}
-
 export interface PageDoc {
   id: string;
-  title: string;
+  /** The page's name: see pageName(). */
+  name: string;
   /** The page's tag (`tag:` in its settings block), if it has one. */
   tag: string | null;
   headings: string;
@@ -81,11 +81,10 @@ export interface PageDoc {
 
 export function makeDoc(id: string, md: string): PageDoc {
   const headingLines = [...md.matchAll(/^(#{1,6})(?:\{[^}]*\})?[ \t]+(.+)$/gm)];
-  const title = headingLines.find((m) => m[1].length === 1)?.[2].trim() ?? defaultTitle(id);
   const text = plainText(md);
   return {
     id,
-    title,
+    name: pageName(id),
     tag: tagOf(md),
     headings: headingLines.map((m) => m[2]).join(' '),
     text,

@@ -9,7 +9,7 @@ import { installTheme } from './theme.ts';
 import { mountSettingsMenu } from './settings-menu.ts';
 import { openVimConfigDialog } from './vim-config-dialog.ts';
 import { parseConfig } from './github.ts';
-import { makeDoc, searchTermsForId, slugify, validatePageId } from './page-info.ts';
+import { makeDoc, pageName, searchTermsForId, slugify, validatePageId } from './page-info.ts';
 import type { PageOpsEnv } from './page-ops.ts';
 import { buildTree, foldersOf, labelOf, type TreeNode } from './nav-tree.ts';
 import { findTag, tagChip } from './tags.ts';
@@ -180,7 +180,7 @@ const names = (name: string) => resolveName((nameIndexCache ??= buildNameIndex(m
 // What renaming/moving a page needs: the pages that exist for this user, and a cheap way to know
 // which of them might link somewhere (the build's link list) without reading them all.
 const pageOps: PageOpsEnv = {
-  pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, title }) => ({ id, title })),
+  pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, name }) => ({ id, name })),
   taken: (id) => knownIds.has(id) || store.get(id) !== undefined || store.getPending(id) !== undefined,
   hint(id) {
     // The build's list is about the site's copy; a page the user changed (or submitted) must be read.
@@ -210,7 +210,7 @@ const host: PageHost = {
     emoteListeners.add(cb);
     return () => emoteListeners.delete(cb);
   },
-  pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, title }) => ({ id, title })),
+  pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, name }) => ({ id, name })),
   mediaPaths: () => [...new Set([...store.listMedia().map((m) => m.path), ...liveMedia])].sort(),
   hasLiveMedia: (path) => liveMedia.has(path),
   pageUrl,
@@ -259,18 +259,17 @@ type NavPage = PageMeta & { status?: NavStatus; deleted?: boolean; note?: string
 
 function mergedPages(): NavPage[] {
   const pages = new Map<string, NavPage>(manifest.pages.map((p) => [p.id, p]));
+  // A submitted or drafted page is shown by what it says now; a page marked deleted keeps the tag it had.
+  const entry = (id: string, text: string | null) => {
+    const tag = text === null ? pages.get(id)?.tag : (tagOf(text) ?? undefined);
+    return { id, name: pageName(id), ...(tag ? { tag } : {}) };
+  };
   for (const p of store.listPending()) {
-    const doc = p.text === null ? null : makeDoc(p.id, p.text);
-    const title = doc?.title ?? pages.get(p.id)?.title ?? p.id;
-    const tag = doc ? doc.tag : (pages.get(p.id)?.tag ?? null);
-    pages.set(p.id, { id: p.id, title, ...(tag ? { tag } : {}), status: 'submitted', deleted: p.text === null, note: `submitted in PR #${p.pr}` });
+    pages.set(p.id, { ...entry(p.id, p.text), status: 'submitted', deleted: p.text === null, note: `submitted in PR #${p.pr}` });
   }
   for (const d of store.list()) {
     const status = statusOf(d);
-    const doc = d.text === null ? null : makeDoc(d.id, d.text);
-    const title = doc?.title ?? pages.get(d.id)?.title ?? d.id;
-    const tag = doc ? doc.tag : (pages.get(d.id)?.tag ?? null);
-    pages.set(d.id, { id: d.id, title, ...(tag ? { tag } : {}), status, deleted: status === 'deleted', note: `${status} (not yet submitted)` });
+    pages.set(d.id, { ...entry(d.id, d.text), status, deleted: status === 'deleted', note: `${status} (not yet submitted)` });
   }
   return [...pages.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -290,7 +289,7 @@ function navItem(n: TreeNode<NavPage>, current: string): string {
   const tag = findTag(p?.tag ?? null);
   const link = p
     ? `<a data-id="${esc(p.id)}" class="${p.status ?? ''}${p.deleted ? ' deleted' : ''}${p.id === current ? ' current' : ''}"` +
-      ` href="${esc(pageUrl(p.id))}"${p.note ? ` title="${esc(p.note)}"` : ''}>${esc(p.title)}` +
+      ` href="${esc(pageUrl(p.id))}"${p.note ? ` title="${esc(p.note)}"` : ''}>${esc(p.name)}` +
       `${tag ? `<span class="navtag ${tag.tone}" title="${esc(tag.label)}"></span><span class="sr-only"> (${esc(tag.label)})</span>` : ''}</a>`
     : '';
   if (n.children.length === 0) return `<li>${link}</li>`;
@@ -394,7 +393,7 @@ async function showRoute(keepScroll = false) {
 
 /** The search results as list items (shared by the header search and the "page not found" screen). */
 const hitsHtml = (hits: Hit[]) =>
-  hits.map((h) => `<li><a href="${esc(pageUrl(h.id))}"><b>${esc(h.title)}</b>${h.draft ? ' <span class="chip modified">draft</span>' : ''}` +
+  hits.map((h) => `<li><a href="${esc(pageUrl(h.id))}"><b>${esc(h.name)}</b>${h.draft ? ' <span class="chip modified">draft</span>' : ''}` +
     `<span>${esc(h.excerpt)}</span></a></li>`).join('');
 
 /**

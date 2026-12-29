@@ -16,7 +16,7 @@ export interface AskOptions {
 }
 
 /**
- * A small dialog asking for a new title / path. While the user types it shows what would change, or
+ * A small dialog asking for a new name / folder. While the user types it shows what would change, or
  * why it can't be done; the confirm button only works for a value that has a valid plan. Resolves
  * with the value and its plan, or null if cancelled.
  */

@@ -1,5 +1,5 @@
 import { renderMarkdown } from './render.ts';
-import { defaultTitle, makeDoc, slugify } from './page-info.ts';
+import { defaultTitle, pageName } from './page-info.ts';
 import { askPageOp } from './page-op-dialog.ts';
 import { TAGS, findTag, tagChip } from './tags.ts';
 import { tagOf, withTag } from './frontmatter.ts';
@@ -81,8 +81,8 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
         <button type="button" data-act="preview" aria-controls="editor-preview"></button>
         <label class="tag-pick" title="Mark the page, e.g. as needing an update. Shown at the top right of the page."><span>Tag</span>
           <select class="tag-select" aria-label="Page tag"></select></label>
-        <button type="button" data-act="rename" title="Change this page's title; [[links]] to it are updated">Rename…</button>
-        <button type="button" data-act="move" title="Change this page's path (folder and file name); links to it are updated">Move…</button>
+        <button type="button" data-act="rename" title="Change this page's name (its file name); links to it are updated">Rename…</button>
+        <button type="button" data-act="move" title="Put this page in another folder; links to it are updated">Move…</button>
         <button type="button" data-act="revert">Revert page</button>
         <button type="button" data-act="delete" class="danger">Delete page</button>
       </div>
@@ -301,41 +301,32 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
       surface.setValue(basis ?? template);
       renderPreview();
       updateStatus();
-    } else if (act === 'rename') {
+    } else if (act === 'rename' || act === 'move') {
+      if (id === 'index') return void alert('The home page cannot be renamed or moved.');
+      if (store.getPending(id)) return void alert('This page has changes that are waiting in a pull request. Do this after that has been merged.');
       await commit(); // the page list must know this page's current text first
-      const oldTitle = makeDoc(id, surface.getValue()).title;
-      const answer = await askPageOp({
-        heading: 'Rename page',
-        label: 'New title',
-        initial: oldTitle,
-        confirm: 'Rename',
-        help: 'The title is the first "# heading". Links written as [[' + oldTitle.replace(/[\[\]|]/g, '') + ']] to this page are changed to the new title, on every page that has one.',
-        plan: (title) => planRename(host.pageOps, id, oldTitle, title),
-        describe: (op, title) => describeEdits(op.edits, `The page will be called "${title.trim()}".`),
-      });
+      const folder = id.split('/').slice(0, -1).join('/');
+      const answer = act === 'rename'
+        ? await askPageOp({
+          heading: 'Rename page',
+          label: 'New name',
+          initial: pageName(id),
+          confirm: 'Rename',
+          help: `A page's name is its file name (${id.split('/').pop()}.md). Links to it by name, like [[${pageName(id)}]], are changed to the new name. The "# heading" inside the page is left as it is.`,
+          plan: (value) => planRename(host.pageOps, id, value),
+          describe: (op) => describeEdits(op.edits, `The page will be called "${pageName(op.newId)}" (file ${op.newId}.md).`),
+        })
+        : await askPageOp({
+          heading: 'Move page',
+          label: 'New folder',
+          initial: folder,
+          confirm: 'Move',
+          help: 'Folders use lowercase letters, digits, "-" and "_", with "/" for sub-folders (like guides/advanced). Leave it empty for the top level. The name stays the same, so links by name keep working; links by path are updated.',
+          plan: (value) => planMove(host.pageOps, id, value),
+          describe: (op) => describeEdits(op.edits, `The page will be at "${op.newId}", and its old address will no longer exist.`),
+        });
       if (!answer) return;
-      cancelPending();
-      const next = answer.plan.self(surface.getValue());
-      surface.setValue(next);
-      await store.save(id, basis, next);
-      for (const e of answer.plan.edits) await store.save(e.id, e.basis, e.text);
-      renderPreview();
-      updateStatus();
-    } else if (act === 'move') {
-      if (id === 'index') return void alert('The home page cannot be moved.');
-      if (store.getPending(id)) return void alert('This page has changes that are waiting in a pull request. Move it after that has been merged.');
-      await commit();
-      const answer = await askPageOp({
-        heading: 'Move page',
-        label: 'New path',
-        initial: id,
-        confirm: 'Move',
-        help: 'Lowercase letters, digits, "-" and "_", with "/" for folders (like guides/setup). Links by title keep working; links by path are updated.',
-        plan: (value) => planMove(host.pageOps, id, slugify(value)),
-        describe: (op, value) => describeEdits(op.edits, `The page will be at "${slugify(value)}", and its old address will no longer exist.`),
-      });
-      if (!answer) return;
-      const target = slugify(answer.value);
+      const target = answer.plan.newId;
       cancelPending();
       moved = true; // nothing may write this page's old text back
       const text = answer.plan.self(surface.getValue());

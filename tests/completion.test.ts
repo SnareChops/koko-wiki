@@ -59,12 +59,12 @@ test('nothing fires inside code', () => {
 
 const src: Sources = {
   pages: () => [
-    { id: 'index', title: 'Welcome' },
-    { id: 'guides/getting-started', title: 'Getting started' },
-    { id: 'guides/search-internals', title: 'Search internals' },
-    { id: 'a/overview', title: 'Overview' },
-    { id: 'b/overview', title: 'Overview' },
-    { id: 'odd', title: 'Pipes | and [brackets]' },
+    { id: 'index', name: 'Welcome' },
+    { id: 'guides/getting-started', name: 'Getting started' },
+    { id: 'guides/search-internals', name: 'Search internals' },
+    { id: 'a/overview', name: 'Overview' },
+    { id: 'b/overview', name: 'Overview' },
+    { id: 'odd', name: 'Pipes | and [brackets]' },
   ],
   mediaPaths: () => ['media/koko-wave-1a2b3c4d.png', 'media/theme-song-0f0f0f0f.mp3', 'x/other.wav'],
   emotes: () => ['KEKW', 'kekwait', 'OhShit', 'PogU', 'Pog', 'xdx', 'xd'].map((name) => ({ name, id: '01F12P9KYG0009V7MP006J8KRF', ratio: 1, animated: name === 'KEKW', zeroWidth: false })),
@@ -90,7 +90,7 @@ test('page suggestions insert the title, or the path when a title would not work
   const by = (q: string) => candidatesFor({ kind: 'page', from: 0, to: 2, query: q }, src);
   assert.deepEqual(by('getting').map((c) => c.insert), ['[[Getting started]]']);
   assert.deepEqual(by('search').map((c) => [c.label, c.detail]), [['Search internals', 'guides/search-internals']]);
-  assert.deepEqual(by('overview').map((c) => c.insert).sort(), ['[[a/overview]]', '[[b/overview]]'], 'shared title: by path');
+  assert.deepEqual(by('overview').map((c) => c.insert).sort(), ['[[a/overview]]', '[[b/overview]]'], 'shared name: by path');
   assert.deepEqual(by('pipes').map((c) => c.insert), ['[[odd]]'], 'title with [ ] |: by path');
   assert.deepEqual(by('guides/get').map((c) => c.label), ['Getting started'], 'matches the path too');
 });

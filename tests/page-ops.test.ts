@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extractPageLinks, findRefs, maskCode, pageTarget, relativePath, relinkPage, rewriteWikiLinks } from '../src/page-links.ts';
-import { planMove, planRename, validateTitle, linkHint, type PageOpsEnv, type PageText } from '../src/page-ops.ts';
-import { makeDoc, setTitle } from '../src/page-info.ts';
+import { planMove, planRename, validateName, linkHint, type PageOpsEnv, type PageText } from '../src/page-ops.ts';
+import { pageName } from '../src/page-info.ts';
 import { extractWikiLinks } from '../src/names.ts';
 
 // ---------------------------------------------------------------- page-links
@@ -67,31 +67,12 @@ test('relinkPage: the moved page keeps reaching the same pages and media from it
   assert.equal(out, '[a](../../koko/sources) [b](/koko/models) ![p](../../media/pic-1.png) ![q](/media/abs-2.png) [me](page#x) [up](../../index)');
 });
 
-// ---------------------------------------------------------------- setTitle
-
-test('setTitle replaces the first level-1 heading, adds one when missing', () => {
-  assert.equal(setTitle('# Guests\n\ntext\n\n# Other', 'Friends'), '# Friends\n\ntext\n\n# Other');
-  assert.equal(setTitle('intro\n## Sub\n# Real\n', 'New'), 'intro\n## Sub\n# New\n');
-  assert.equal(setTitle('# Guests\r\nbody', 'F'), '# F\r\nbody'); // line endings are kept
-  assert.equal(setTitle('no heading here', 'Fresh'), '# Fresh\n\nno heading here');
-  assert.equal(setTitle('#{.big} Guests', 'F'), '#{.big} F');
-  assert.equal(makeDoc('x', setTitle('# A\n', 'My $& title')).title, 'My $& title');
-});
-
-test('validateTitle', () => {
-  assert.equal(validateTitle('Friends'), null);
-  assert.match(validateTitle('')!, /empty/);
-  assert.match(validateTitle('A|B')!, /\[ \]/);
-  assert.match(validateTitle('A [x]')!, /\[ \]/);
-  assert.match(validateTitle('x'.repeat(200))!, /long/);
-});
-
 // ---------------------------------------------------------------- plans
 
 function wiki(files: Record<string, string>, opts: { noHints?: boolean; drafts?: string[] } = {}) {
   const loads: string[] = [];
   const env: PageOpsEnv = {
-    pages: () => Object.entries(files).map(([id, t]) => ({ id, title: makeDoc(id, t).title })),
+    pages: () => Object.keys(files).map((id) => ({ id, name: pageName(id) })),
     taken: (id) => id in files,
     hint: (id) => (opts.noHints || opts.drafts?.includes(id) ? null : linkHint(id, files[id]!, extractWikiLinks(files[id]!))),
     load: async (id): Promise<PageText | null> => { loads.push(id); return id in files ? { text: files[id]!, basis: files[id]! } : null; },
@@ -100,97 +81,119 @@ function wiki(files: Record<string, string>, opts: { noHints?: boolean; drafts?:
 }
 
 const FILES = {
-  'koko/guests': '# Guests\n\nWho comes on stream. See [[Collabs]].\n',
-  'koko/collabs': '# Collabs\n\nDeep in here: [[Guests]] again, and [[guests|the guests]], and `[[Guests]]` in code.\n',
-  'koko/overview': '# Overview\n\nSee [[Collabs]] and [guests](guests).\n',
-  'other/note': '# Note\n\n[[koko/guests]] by path and [[Guests]] by title. Link [g](../koko/guests).\n',
+  'index': '# KokoNuts Wiki\n\nStart at [[Getting started]].\n',
+  'koko/getting-started': '# Welcome\n\nA friendly start. See [[Collabs]] and [the overview](overview).\n\n![pic](../media/live-1.png)\n\nSelf: [[Getting started]].\n',
+  'koko/collabs': '# Collabs\n\nDeep: [[Getting started]] again, [[getting-started|the start]], `[[Getting started]]` in code.\n',
+  'koko/overview': '# Overview\n\nRead [the start](getting-started) and [[Collabs]].\n',
+  'other/note': '# Note\n\nBy path [[koko/getting-started]], by name [[Getting started]], link [g](../koko/getting-started.md#top).\n',
 };
 
-test('rename: rewrites only the pages that link to the old title, and reads only those', async () => {
-  const { env, loads } = wiki(FILES);
-  const r = await planRename(env, 'koko/guests', 'Guests', 'Friends');
-  assert.ok('ok' in r);
-  assert.deepEqual(r.ok.edits.map((e) => e.id).sort(), ['koko/collabs', 'other/note']);
-  assert.deepEqual([...loads].sort(), ['koko/collabs', 'other/note']); // overview was never read
-  const collabs = r.ok.edits.find((e) => e.id === 'koko/collabs')!;
-  assert.equal(collabs.text, '# Collabs\n\nDeep in here: [[Friends]] again, and [[Friends|the guests]], and `[[Guests]]` in code.\n');
-  assert.equal(collabs.basis, FILES['koko/collabs']);
-  // the path form still works after a rename, so it is left alone
-  assert.equal(r.ok.edits.find((e) => e.id === 'other/note')!.text, '# Note\n\n[[koko/guests]] by path and [[Friends]] by title. Link [g](../koko/guests).\n');
-  assert.equal(r.ok.self(FILES['koko/guests']), '# Friends\n\nWho comes on stream. See [[Collabs]].\n');
-  assert.equal(r.ok.self('# Guests\n\nI am [[Guests]].'), '# Friends\n\nI am [[Friends]].');
-});
-
-test('rename: without link hints every page is read (older builds)', async () => {
-  const { env, loads } = wiki(FILES, { noHints: true });
-  const r = await planRename(env, 'koko/guests', 'Guests', 'Friends');
-  assert.ok('ok' in r);
-  assert.equal(loads.length, 3);
-  assert.deepEqual(r.ok.edits.map((e) => e.id).sort(), ['koko/collabs', 'other/note']);
-});
-
-test('rename: a page with a draft is read even though the build graph is stale', async () => {
-  const files = { ...FILES, 'koko/overview': '# Overview\n\nNew draft mentions [[Guests]].\n' };
-  const { env } = wiki(files, { drafts: ['koko/overview'] });
-  const r = await planRename(env, 'koko/guests', 'Guests', 'Friends');
-  assert.ok('ok' in r);
-  assert.ok(r.ok.edits.some((e) => e.id === 'koko/overview' && e.text.includes('[[Friends]]')));
-});
-
-test('rename: refuses names that are taken, empty, or would break links', async () => {
+test('rename: the FILE changes name, in the same folder; the heading is left alone', async () => {
   const { env } = wiki(FILES);
-  assert.deepEqual(await planRename(env, 'koko/guests', 'Guests', 'collabs'), { error: 'Another page is already called "collabs".' });
-  assert.ok('error' in (await planRename(env, 'koko/guests', 'Guests', '  ')));
-  assert.ok('error' in (await planRename(env, 'koko/guests', 'Guests', 'a|b')));
-});
-
-test('rename: only the spelling changes -> nothing else to edit', async () => {
-  const { env, loads } = wiki(FILES);
-  const r = await planRename(env, 'koko/guests', 'Guests', 'GUESTS');
+  const r = await planRename(env, 'koko/getting-started', 'Welcome');
   assert.ok('ok' in r);
-  assert.deepEqual(r.ok.edits, []);
-  assert.equal(loads.length, 0);
-  assert.equal(r.ok.self('# Guests\n'), '# GUESTS\n');
+  assert.equal(r.ok.newId, 'koko/welcome');
+  const text = r.ok.self(FILES['koko/getting-started']);
+  assert.ok(text.startsWith('# Welcome\n\nA friendly start.'), text); // still the article's own heading
+  assert.ok(text.includes('Self: [[Welcome]].'));
+  assert.ok(text.includes('![pic](../media/live-1.png)')); // same folder: relative paths unchanged
 });
 
-test('rename: a title shared with another page is not rewritten (it never meant this page)', async () => {
-  const files = { 'a/x': '# Same\n', 'b/x': '# Same\n', 'c/y': '# Y\n\n[[Same]] [[a/x]]\n' };
+test('rename: links by name become links to the new name, label kept, code untouched; only affected pages are read', async () => {
+  const { env, loads } = wiki(FILES);
+  const r = await planRename(env, 'koko/getting-started', 'Welcome');
+  assert.ok('ok' in r);
+  assert.deepEqual(r.ok.edits.map((e) => e.id).sort(), ['index', 'koko/collabs', 'koko/overview', 'other/note']);
+  const by = (id: string) => r.ok.edits.find((e) => e.id === id)!.text;
+  assert.equal(by('index'), '# KokoNuts Wiki\n\nStart at [[Welcome]].\n');
+  assert.equal(by('koko/collabs'), '# Collabs\n\nDeep: [[Welcome]] again, [[Welcome|the start]], `[[Getting started]]` in code.\n');
+  assert.equal(by('koko/overview'), '# Overview\n\nRead [the start](welcome) and [[Collabs]].\n'); // a link by PATH changes too: the file moved
+  assert.equal(by('other/note'), '# Note\n\nBy path [[koko/welcome]], by name [[Welcome]], link [g](../koko/welcome.md#top).\n');
+  assert.ok(!loads.includes('koko/getting-started')); // the page itself is the editor's business
+});
+
+test('rename: input is a name or a slug; "/" is refused (that is Move)', async () => {
+  const { env } = wiki(FILES);
+  const r1 = await planRename(env, 'koko/collabs', 'Team ups');
+  assert.ok('ok' in r1 && r1.ok.newId === 'koko/team-ups');
+  const r2 = await planRename(env, 'koko/collabs', 'team_ups');
+  assert.ok('ok' in r2 && r2.ok.newId === 'koko/team_ups');
+  assert.match((await planRename(env, 'koko/collabs', 'a/b') as { error: string }).error, /Move/);
+  assert.match((await planRename(env, 'koko/collabs', '   ') as { error: string }).error, /empty/);
+  assert.match((await planRename(env, 'koko/collabs', 'Q&A!') as { error: string }).error, /lowercase/);
+});
+
+test('rename: refuses a name another page has, the home page, an unchanged name, a taken file', async () => {
+  const { env } = wiki(FILES);
+  assert.match((await planRename(env, 'other/note', 'Overview') as { error: string }).error, /already called "Overview"/); // a page elsewhere has that name
+  assert.match((await planRename(env, 'koko/collabs', 'Overview') as { error: string }).error, /already a page at "koko\/overview"/); // same folder: the file exists
+  assert.match((await planRename(env, 'index', 'start') as { error: string }).error, /home page/);
+  assert.match((await planRename(env, 'koko/collabs', 'collabs') as { error: string }).error, /already its name/);
+});
+
+test('rename: without link hints every page is read (older builds); pages with drafts are read even if the build says no', async () => {
+  const { env, loads } = wiki(FILES, { noHints: true });
+  const r = await planRename(env, 'koko/getting-started', 'Welcome');
+  assert.ok('ok' in r);
+  assert.equal(loads.length, 4);
+  const files = { ...FILES, 'koko/overview': '# Overview\n\nA new draft says [[Getting started]].\n' };
+  const { env: e2 } = wiki(files, { drafts: ['koko/overview'] });
+  const r2 = await planRename(e2, 'koko/getting-started', 'Welcome');
+  assert.ok('ok' in r2 && r2.ok.edits.some((e) => e.id === 'koko/overview' && e.text.includes('[[Welcome]]')));
+});
+
+test('rename: a name shared with another page is not rewritten (it never meant this page)', async () => {
+  const files = { 'a/same': '# One\n', 'b/same': '# Two\n', 'c/y': '# Y\n\n[[Same]] [[a/same]]\n' };
   const { env } = wiki(files);
-  const r = await planRename(env, 'a/x', 'Same', 'Different');
+  const r = await planRename(env, 'a/same', 'different');
   assert.ok('ok' in r);
-  assert.deepEqual(r.ok.edits, []);
+  assert.deepEqual(r.ok.edits.map((e) => [e.id, e.text]), [['c/y', '# Y\n\n[[Same]] [[a/different]]\n']]); // only the by-path one followed
 });
 
-test('move: links by path are re-pointed, links by title are untouched', async () => {
+test('move: the name stays, so links by name are untouched; links by path follow the file', async () => {
   const { env, loads } = wiki(FILES);
-  const r = await planMove(env, 'koko/guests', 'people/guests');
+  const r = await planMove(env, 'koko/getting-started', 'help/basics');
   assert.ok('ok' in r);
+  assert.equal(r.ok.newId, 'help/basics/getting-started');
   assert.deepEqual(r.ok.edits.map((e) => e.id).sort(), ['koko/overview', 'other/note']);
-  assert.deepEqual([...loads].sort(), ['koko/overview', 'other/note']);
-  assert.equal(r.ok.edits.find((e) => e.id === 'koko/overview')!.text, '# Overview\n\nSee [[Collabs]] and [guests](../people/guests).\n');
+  assert.ok(!loads.includes('koko/collabs') && !loads.includes('index')); // they only link by name
+  assert.equal(r.ok.edits.find((e) => e.id === 'koko/overview')!.text, '# Overview\n\nRead [the start](../help/basics/getting-started) and [[Collabs]].\n');
   assert.equal(
     r.ok.edits.find((e) => e.id === 'other/note')!.text,
-    '# Note\n\n[[people/guests]] by path and [[Guests]] by title. Link [g](../people/guests).\n',
+    '# Note\n\nBy path [[help/basics/getting-started]], by name [[Getting started]], link [g](../help/basics/getting-started.md#top).\n',
   );
-  // the moved page's own links keep working from the new folder
-  assert.equal(r.ok.self('# Guests\n\n[c](collabs) ![p](../media/a-1.png) [[Collabs]]\n'), '# Guests\n\n[c](../koko/collabs) ![p](../media/a-1.png) [[Collabs]]\n');
+  // the moved page's own relative links and media keep working from the new folder
+  assert.equal(r.ok.self('# W\n\n[c](collabs) ![p](../media/a-1.png) [[Collabs]]\n'), '# W\n\n[c](../../koko/collabs) ![p](../../media/a-1.png) [[Collabs]]\n');
 });
 
-test('move: refuses the home page, bad, taken, or unchanged paths', async () => {
+test('move: to the top level (empty folder); form input is cleaned up', async () => {
   const { env } = wiki(FILES);
-  assert.match((await planMove(env, 'index', 'x') as { error: string }).error, /home/);
-  assert.match((await planMove(env, 'koko/guests', 'Bad Path') as { error: string }).error, /lowercase/);
-  assert.match((await planMove(env, 'koko/guests', 'koko/collabs') as { error: string }).error, /already a page/);
-  assert.match((await planMove(env, 'koko/guests', 'koko/guests') as { error: string }).error, /already is/);
-  assert.match((await planMove(env, 'koko/guests', 'index') as { error: string }).error, /home page/);
+  const r = await planMove(env, 'koko/collabs', '');
+  assert.ok('ok' in r && r.ok.newId === 'collabs');
+  const r2 = await planMove(env, 'koko/collabs', 'People/Our Friends/');
+  assert.ok('ok' in r2 && r2.ok.newId === 'people/our-friends/collabs');
 });
 
-test('move: a link to the page from a page in the same folder stays relative', async () => {
+test('move: refuses the home page, a bad folder, a taken place, staying put', async () => {
+  const { env } = wiki({ ...FILES, 'other/collabs': '# c' });
+  assert.match((await planMove(env, 'index', 'x') as { error: string }).error, /home page/);
+  assert.match((await planMove(env, 'koko/collabs', 'Bad_Folder!') as { error: string }).error, /lowercase/);
+  assert.match((await planMove(env, 'koko/collabs', 'other') as { error: string }).error, /already a page/);
+  assert.match((await planMove(env, 'koko/collabs', 'koko') as { error: string }).error, /already its name and place/);
+});
+
+test('move: a link from the same folder stays relative', async () => {
   const files = { 'a/one': '# One\n\n[two](two) [[a/two]]\n', 'a/two': '# Two\n' };
   const { env } = wiki(files);
-  const r = await planMove(env, 'a/two', 'b/two');
+  const r = await planMove(env, 'a/two', 'b');
   assert.ok('ok' in r);
   assert.equal(r.ok.edits[0]!.text, '# One\n\n[two](../b/two) [[b/two]]\n');
+});
+
+test('validateName', () => {
+  assert.equal(validateName('Welcome'), null);
+  assert.match(validateName('')!, /empty/);
+  assert.match(validateName('a/b')!, /Move/);
 });
 
 import { searchTermsForId } from '../src/page-info.ts';

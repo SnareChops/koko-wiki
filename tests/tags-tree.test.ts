@@ -32,12 +32,12 @@ test('withTag: add, change, remove; other settings and line endings kept', () =>
   assert.equal(withTag(withTag(once, 'y'), null), '# T\n'); // add, change, remove returns to the start
 });
 
-test('the settings block is not drawn, not searched, and does not change the title', () => {
+test('the settings block is not drawn, not searched, and does not change the name', () => {
   const md = '---\ntag: help-wanted\n---\n\n# Real title\n\nBody text.\n';
   assert.equal(parse(md), parse('# Real title\n\nBody text.\n'));
   assert.ok(!plainText(md).includes('help-wanted'));
   const doc = makeDoc('x', md);
-  assert.equal(doc.title, 'Real title');
+  assert.equal(doc.name, 'X'); // the name is the file's, not the heading's
   assert.equal(doc.tag, 'help-wanted');
   assert.equal(makeDoc('x', '# T').tag, null);
   assert.equal(parse('---\n\ntext\n\n---\n'), '<p>---</p>\n<p>text</p>\n<p>---</p>'); // not a settings block: drawn as before
@@ -53,7 +53,7 @@ test('tags: the list in code is what is known; chips are escaped', () => {
   for (const t of TAGS) assert.match(t.id, /^[a-z][a-z0-9-]*$/); // safe to write in a page's `tag:` line
 });
 
-const P = (...ids: string[]) => ids.map((id) => ({ id, title: id.split('/').pop()!.replace(/^./, (c) => c.toUpperCase()) }));
+const P = (...ids: string[]) => ids.map((id) => ({ id, name: id.split('/').pop()!.replace(/^./, (c) => c.toUpperCase()) }));
 const shape = (nodes: ReturnType<typeof buildTree>): unknown[] => nodes.map((n) => (n.children.length ? { [n.path]: shape(n.children) } : n.path));
 
 test('nav tree: mirrors the folders; folders first; home on top', () => {
@@ -76,7 +76,7 @@ test('nav tree: a folder with no page of its own is labelled from its name', () 
 });
 
 test('nav tree: ordering ignores case and understands numbers', () => {
-  assert.deepEqual(shape(buildTree([{ id: 'b', title: 'banana' }, { id: 'a', title: 'Apple' }, { id: 'c10', title: 'Part 10' }, { id: 'c2', title: 'Part 2' }])), ['a', 'b', 'c2', 'c10']);
+  assert.deepEqual(shape(buildTree([{ id: 'b', name: 'banana' }, { id: 'a', name: 'Apple' }, { id: 'c10', name: 'Part 10' }, { id: 'c2', name: 'Part 2' }])), ['a', 'b', 'c2', 'c10']);
 });
 
 test('foldersOf', () => {

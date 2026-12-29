@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNameIndex, resolveName, normalizeName, duplicateTitles, splitWikiLink, extractWikiLinks } from '../src/names.ts';
+import { buildNameIndex, resolveName, normalizeName, duplicateNames, splitWikiLink, extractWikiLinks } from '../src/names.ts';
 
 const pages = [
-  { id: 'index', title: 'Welcome' },
-  { id: 'guides/getting-started', title: 'Getting started' },
-  { id: 'guides/search-internals', title: 'Search internals' },
-  { id: 'koko/overview', title: 'Overview' },
-  { id: 'guides/overview', title: 'Overview' },
+  { id: 'index', name: 'Welcome' },
+  { id: 'guides/getting-started', name: 'Getting started' },
+  { id: 'guides/search-internals', name: 'Search internals' },
+  { id: 'koko/overview', name: 'Overview' },
+  { id: 'guides/overview', name: 'Overview' },
 ];
 const idx = buildNameIndex(pages);
 
@@ -33,9 +33,9 @@ test('unknown names are missing', () => {
   assert.deepEqual(resolveName(idx, ''), { status: 'missing' });
 });
 
-test('duplicateTitles reports shared titles', () => {
-  assert.deepEqual([...duplicateTitles(pages)], [['overview', ['guides/overview', 'koko/overview']]]);
-  assert.equal(duplicateTitles(pages.slice(0, 3)).size, 0);
+test('duplicateNames reports shared titles', () => {
+  assert.deepEqual([...duplicateNames(pages)], [['overview', ['guides/overview', 'koko/overview']]]);
+  assert.equal(duplicateNames(pages.slice(0, 3)).size, 0);
 });
 
 test('normalizeName', () => {

@@ -4,7 +4,7 @@ import { defaultTitle } from './page-info.ts';
 
 export interface TreePage {
   id: string;
-  title: string;
+  name: string;
 }
 
 export interface TreeNode<P extends TreePage> {
@@ -17,7 +17,7 @@ export interface TreeNode<P extends TreePage> {
   children: TreeNode<P>[];
 }
 
-export const labelOf = (n: TreeNode<TreePage>): string => n.page?.title ?? defaultTitle(n.name);
+export const labelOf = (n: TreeNode<TreePage>): string => n.page?.name ?? defaultTitle(n.name);
 
 /** Folders first, then pages, each A-Z; the home page ("index") always on top. */
 export function buildTree<P extends TreePage>(pages: Iterable<P>): TreeNode<P>[] {

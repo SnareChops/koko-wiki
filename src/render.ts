@@ -18,7 +18,7 @@ export interface RenderOptions {
    * shows a "not found" placeholder instead of a broken image.
    */
   media?: (path: string) => string | null;
-  /** Which page a [[name]] means (from the titles of the site's pages and the user's drafts). */
+  /** Which page a [[name]] means (from the names of the site's pages and the user's drafts). */
   names?: (name: string) => NameResolution;
   /** The channel's emotes. Any word of plain text that is exactly an emote's name is drawn as its picture. */
   emotes?: EmoteTable | null;

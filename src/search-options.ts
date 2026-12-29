@@ -3,19 +3,20 @@ import type { LinkHint } from './page-ops.ts';
 // Changing these invalidates previously built indexes, so they live in one place.
 export const indexOptions = {
   idField: 'id',
-  fields: ['title', 'headings', 'text'],
-  storeFields: ['title', 'excerpt'],
+  fields: ['name', 'headings', 'text'],
+  storeFields: ['name', 'excerpt'],
 };
 
 export const searchOptions = {
   prefix: true,
   fuzzy: 0.2,
-  boost: { title: 4, headings: 2 },
+  boost: { name: 4, headings: 2 },
 };
 
 export interface PageMeta {
   id: string;
-  title: string;
+  /** The page's name (its file name, see pageName()). */
+  name: string;
   /** The page's tag id, if it has one (see tags.ts). */
   tag?: string;
 }

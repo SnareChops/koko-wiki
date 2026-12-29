@@ -1,15 +1,18 @@
-// Renaming and moving pages. Two separate operations:
+// Renaming and moving pages. A page's NAME is its file name (see pageName), so:
 //
-//   RENAME  changes a page's title. Links BY NAME to it ([[Old title]]) are re-written to the new title.
-//   MOVE    changes a page's path (its place in the folders). Links by name keep working on their own;
-//           what changes is links by path: [text](../other/page), media references, and [[path/form]] names.
+//   RENAME  changes the file name:          guides/getting-started -> guides/welcome
+//   MOVE    changes the folder, not the name: guides/getting-started -> help/getting-started
+//
+// Either way the file's path changes, so links by path are re-written ([text](../other/page), media
+// references, [[path/form]] names). A rename also changes the name, so links BY NAME ([[Getting started]])
+// are re-written to the new name; after a move they keep working untouched.
 //
 // Both return the other pages that must change too, so that everything goes out as one pull request.
 // Pure: the app supplies the page list and a way to read pages (see PageOpsEnv).
 
 import { buildNameIndex, normalizeName, resolveName, type NamedPage } from './names.ts';
 import { extractPageLinks, relinkPage, rewriteWikiLinks } from './page-links.ts';
-import { setTitle, validatePageId } from './page-info.ts';
+import { pageName, slugify, validatePageId } from './page-info.ts';
 
 /** What the build recorded about one page's links (see Manifest.links). */
 export interface LinkHint {
@@ -42,6 +45,8 @@ export interface PageEdit extends PageText {
 }
 
 export interface PageOp {
+  /** Where the page ends up. */
+  newId: string;
   /** The OTHER pages that change. */
   edits: PageEdit[];
   /** The same change for the page being renamed/moved itself, applied to its current text. */
@@ -69,71 +74,77 @@ async function rewriteOthers(
   return edits;
 }
 
-/** Why `title` can't be a page title, or null. */
-export function validateTitle(title: string): string | null {
-  if (title.trim() === '') return 'The title is empty.';
-  if (title.length > 120) return 'The title is too long.';
-  if (/[\[\]|\n\r]/.test(title)) return 'A title cannot contain [ ] | or line breaks (they would break [[links]]).';
+/**
+ * Gives page `oldId` the path `newId`: re-writes the page's own relative links, links to it by path
+ * in other pages, and (if the name changes) links to it by name.
+ */
+async function relocate(env: PageOpsEnv, oldId: string, newId: string): Promise<PlanResult> {
+  if (oldId === 'index') return { error: 'The home page cannot be renamed or moved.' };
+  const bad = validatePageId(newId);
+  if (bad) return { error: bad };
+  if (newId === oldId) return { error: 'That is already its name and place.' };
+  if (env.taken(newId)) return { error: `There is already a page at "${newId}".` };
+
+  const oldKey = normalizeName(pageName(oldId));
+  const newName = pageName(newId);
+  const newKey = normalizeName(newName);
+  const renamed = oldKey !== newKey;
+  const others = env.pages().filter((p) => p.id !== oldId);
+  if (renamed && others.some((p) => normalizeName(p.name) === newKey)) {
+    return { error: `Another page is already called "${newName}", so [[${newName}]] could not tell them apart.` };
+  }
+
+  const index = buildNameIndex(env.pages()); // as it is now, before the change
+  const idKey = normalizeName(oldId);
+  /** [[Old name]] written for this page, where nobody else shares the name. */
+  const byName = (name: string) => {
+    const key = normalizeName(name);
+    const same = index.names.get(key);
+    return renamed && key === oldKey && same?.length === 1 && same[0] === oldId;
+  };
+  /** [[old/path]] names that find the page by its path (not by a name that happens to look the same). */
+  const byPath = (name: string) => {
+    const key = normalizeName(name);
+    if (key !== idKey || key === oldKey) return false;
+    const r = resolveName(index, name);
+    return r.status === 'found' && r.id === oldId;
+  };
+  const retarget = (id: string) => (id === oldId ? newId : id);
+  const names = (name: string) => (byName(name) ? newName : byPath(name) ? newId : null);
+  const fix = (id: string, text: string) => rewriteWikiLinks(relinkPage(text, id, id, retarget), names);
+
+  const edits = await rewriteOthers(env, oldId, (h) => h.pages.includes(oldId) || h.names.some((n) => names(n) !== null), fix);
+  const self = (text: string) => rewriteWikiLinks(relinkPage(text, oldId, newId, retarget), names);
+  return { ok: { newId, edits, self } };
+}
+
+const dirOf = (id: string) => id.split('/').slice(0, -1).join('/');
+const fileOf = (id: string) => id.split('/').pop()!;
+const join = (dir: string, file: string) => (dir === '' ? file : `${dir}/${file}`);
+
+/** Why `input` can't be a new name for a page, or null. */
+export function validateName(input: string): string | null {
+  if (input.trim() === '') return 'The name is empty.';
+  if (input.includes('/')) return 'A name cannot contain "/". To put the page in another folder, use Move.';
   return null;
 }
 
 /**
- * Renames page `id` from `oldTitle` to `newTitle`. Every [[oldTitle]] / [[oldTitle|label]] that meant
- * this page becomes [[newTitle]] / [[newTitle|label]] (the label is kept). Links that reached the page by
- * its path, or that already pointed at some other page, are left alone.
+ * Renames page `id`: its file gets the name typed (as "Getting started" or "getting-started"), staying in its
+ * folder. Links by name and by path are re-written; the "# heading" inside the page is left as it is.
  */
-export async function planRename(env: PageOpsEnv, id: string, oldTitle: string, newTitle: string): Promise<PlanResult> {
-  const bad = validateTitle(newTitle);
+export async function planRename(env: PageOpsEnv, id: string, input: string): Promise<PlanResult> {
+  const bad = validateName(input);
   if (bad) return { error: bad };
-  const title = newTitle.trim();
-  const oldKey = normalizeName(oldTitle);
-  const newKey = normalizeName(title);
-  const others = env.pages().filter((p) => p.id !== id);
-  if (others.some((p) => normalizeName(p.title) === newKey)) return { error: `Another page is already called "${title}".` };
-  if (newKey !== oldKey && others.some((p) => normalizeName(p.id) === newKey)) return { error: `"${title}" is the path of another page, so [[${title}]] would be ambiguous.` };
-
-  const retitle = (text: string) => setTitle(text, title);
-  if (newKey === oldKey) return { ok: { edits: [], self: retitle } }; // only the spelling changes: every link still works
-
-  const index = buildNameIndex(env.pages()); // as it is now, before the rename
-  const meansThisPage = (name: string) => {
-    const key = normalizeName(name);
-    const byTitle = index.titles.get(key);
-    return key === oldKey && byTitle?.length === 1 && byTitle[0] === id;
-  };
-  const fix = (text: string) => rewriteWikiLinks(text, (name) => (meansThisPage(name) ? title : null));
-  const edits = await rewriteOthers(env, id, (h) => h.names.some(meansThisPage), (_id, text) => fix(text));
-  return { ok: { edits, self: (text) => fix(retitle(text)) } };
+  return relocate(env, id, join(dirOf(id), slugify(input)));
 }
 
 /**
- * Moves page `oldId` to `newId`. The page's own relative links are re-written so they still reach the
- * same places from the new folder, and links to it from other pages are pointed at the new path.
+ * Moves page `id` to the folder typed ("" = the top level), keeping its file name. Links by name keep
+ * working as they are; links by path are re-written.
  */
-export async function planMove(env: PageOpsEnv, oldId: string, newId: string): Promise<PlanResult> {
-  if (oldId === 'index') return { error: 'The home page cannot be moved.' };
-  const bad = validatePageId(newId);
-  if (bad) return { error: bad };
-  if (newId === 'index') return { error: '"index" is the home page.' };
-  if (newId === oldId) return { error: 'That is where the page already is.' };
-  if (env.taken(newId)) return { error: `There is already a page at "${newId}".` };
-
-  const index = buildNameIndex(env.pages());
-  const oldKey = normalizeName(oldId);
-  // [[old/path]] names that find the page by its path (not by a title that happens to look the same).
-  const byPath = (name: string) => {
-    const key = normalizeName(name);
-    if (key !== oldKey) return false;
-    const r = resolveName(index, name);
-    return r.status === 'found' && r.id === oldId && !(index.titles.get(key)?.length === 1);
-  };
-  const retarget = (id: string) => (id === oldId ? newId : id);
-  const fix = (id: string, text: string) =>
-    rewriteWikiLinks(relinkPage(text, id, id, retarget), (name) => (byPath(name) ? newId : null));
-
-  const edits = await rewriteOthers(env, oldId, (h) => h.pages.includes(oldId) || h.names.some(byPath), fix);
-  const self = (text: string) => rewriteWikiLinks(relinkPage(text, oldId, newId, retarget), (name) => (byPath(name) ? newId : null));
-  return { ok: { edits, self } };
+export async function planMove(env: PageOpsEnv, id: string, folder: string): Promise<PlanResult> {
+  return relocate(env, id, join(slugify(folder), fileOf(id)));
 }
 
 /** What the build records for a page (see Manifest.links): its [[names]] and the pages its links reach. */

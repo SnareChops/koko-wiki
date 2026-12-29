@@ -112,11 +112,11 @@ export function candidatesFor(t: Trigger, src: Sources, limit = 8): Candidate[] 
   }
   const pages = src.pages();
   const index = buildNameIndex(pages);
-  return rank(pages, t.query, (p) => [p.title, p.id], limit).map((p) => {
+  return rank(pages, t.query, (p) => [p.name, p.id], limit).map((p) => {
     // The title is what people read; the path is used when the title can't be typed in [[ ]] or is shared by several pages.
-    const r = resolveName(index, p.title);
-    const byTitle = r.status === 'found' && r.id === p.id && !/[\[\]|]/.test(p.title);
-    return { kind: 'page', label: p.title, detail: p.id, insert: `[[${byTitle ? p.title : p.id}]]` };
+    const r = resolveName(index, p.name);
+    const byName = r.status === 'found' && r.id === p.id && !/[\[\]|]/.test(p.name);
+    return { kind: 'page', label: p.name, detail: p.id, insert: `[[${byName ? p.name : p.id}]]` };
   });
 }
 

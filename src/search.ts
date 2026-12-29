@@ -55,7 +55,7 @@ export function setDraftOverlay(docs: PageDoc[], touchedIds: Iterable<string>): 
 
 export interface Hit {
   id: string;
-  title: string;
+  name: string;
   excerpt: string;
   score: number;
   draft: boolean;
