@@ -231,3 +231,25 @@ test('emote names are ordinary text to the parser (the browser draws them later)
   assert.equal(parse('hi KEKW and :KEKW: and D:'), '<p>hi KEKW and :KEKW: and D:</p>');
   assert.equal(parse('`KEKW`'), '<p><code>KEKW</code></p>');
 });
+
+test('a backslash in front of a word keeps it plain text (and out of the emote pass)', () => {
+  assert.equal(parse('\\Monday is fine'), '<p><span data-literal>Monday</span> is fine</p>');
+  assert.equal(parse('so \\KEKW, yes'), '<p>so <span data-literal>KEKW,</span> yes</p>');
+  assert.equal(parse('(\\Monday) and "\\Monday"'), '<p>(<span data-literal>Monday)</span> and "<span data-literal>Monday"</span></p>');
+  assert.equal(parse('**\\Monday**'), '<p><strong><span data-literal>Monday</span></strong></p>');
+  assert.equal(parse('- \\Monday'), '<ul>\n<li><span data-literal>Monday</span></li>\n</ul>');
+});
+
+test('a doubled backslash is one backslash; other backslashes are left alone', () => {
+  assert.equal(parse('a \\\\ b'), '<p>a \\ b</p>');
+  assert.equal(parse('\\\\Monday'), '<p>\\Monday</p>', 'the backslash is literal text, joined to the word');
+  assert.equal(parse('\\\\\\Monday'), '<p>\\\\Monday</p>', 'three: the first two make one, the last is no longer at the start of a word')
+  assert.equal(parse('C:\\Users\\me'), '<p>C:\\Users\\me</p>');
+  assert.equal(parse('a \\* b \\ c'), '<p>a \\* b \\ c</p>');
+});
+
+test('a backslash escape is not applied in code, and cannot smuggle markup', () => {
+  assert.equal(parse('`\\Monday` and `\\\\`'), '<p><code>\\Monday</code> and <code>\\\\</code></p>');
+  assert.equal(parse('\\<b>x</b>'), '<p>\\&lt;b&gt;x&lt;/b&gt;</p>');
+  assert.equal(parse('\\a<img src=x onerror=1>'), '<p><span data-literal>a&lt;img</span> src=x onerror=1&gt;</p>');
+});

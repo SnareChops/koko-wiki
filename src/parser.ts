@@ -89,6 +89,7 @@ const LINK_RE = /\[([^\]]+)\](?:\{([^}]*)\})?\(((?:[^()]|\([^()]*\))*)\)/g // ur
 const BOLD_RE = /\*\*(?:\{([^}]*)\})?(.+?)\*\*/g
 const ITALIC_RE = /\*(?:\{([^}]*)\})?(.+?)\*/g
 const CODE_RE = /`([^`]+?)`/g
+const ESCAPE_RE = /(^|[\s(\["'])\\(?=[\p{L}\p{N}])(\S*)|\\\\/gu // \word, or \\
 
 function inlineInto(text: string, stash: string[]): string {
   const hold = (html: string): string => {
@@ -133,6 +134,11 @@ function inlineInto(text: string, stash: string[]): string {
 
   s = s.replace(ITALIC_RE, (_, attrs: string | undefined, t: string) =>
     hold(`<em${renderAttrs(attrs)}>${inlineInto(t, stash)}</em>`))
+
+  // A backslash that starts a word keeps the word as plain text: "\\Monday" shows "Monday" and is never
+  // swapped for an emote (render.ts skips [data-literal]). "\\\\" shows one "\\". Any other backslash stays as written.
+  s = s.replace(ESCAPE_RE, (whole: string, lead: string | undefined, word: string | undefined) =>
+    word === undefined ? '\\' : `${lead}${hold(`<span data-literal>${escapeHtml(word)}</span>`)}`)
 
   return escapeHtml(s)
 }

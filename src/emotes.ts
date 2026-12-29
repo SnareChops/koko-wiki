@@ -99,8 +99,8 @@ function matchToken(token: string, table: EmoteTable): Hit | null {
 
 /**
  * Splits text into plain pieces and emotes. A word is an emote only if it is exactly an emote's name
- * (capitals matter), optionally with punctuation next to it. A backslash in front stops that: "\Nice"
- * stays the word "Nice".
+ * (capitals matter), optionally with punctuation next to it. (A backslash in front stops that; the
+ * markdown parser takes care of it, so it works the same whether or not emotes are loaded.)
  */
 export function splitEmoteText(text: string, table: EmoteTable): (string | Emote)[] {
   if (table.size === 0) return [text];
@@ -113,7 +113,6 @@ export function splitEmoteText(text: string, table: EmoteTable): (string | Emote
   };
   for (const part of text.split(/(\s+)/)) {
     if (part === '' || /^\s/.test(part)) { add(part); continue; }
-    if (part.startsWith('\\') && matchToken(part.slice(1), table)) { add(part.slice(1)); changed = true; continue; }
     const hit = matchToken(part, table);
     if (!hit) { add(part); continue; }
     changed = true;

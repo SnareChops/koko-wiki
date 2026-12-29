@@ -99,7 +99,7 @@ function drawEmotes(root: DocumentFragment, table: EmoteTable): void {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!(n.parentElement?.closest('code, pre, .media-missing, .wikilink-missing'))) nodes.push(n as Text);
+    if (!(n.parentElement?.closest('code, pre, .media-missing, .wikilink-missing, [data-literal]'))) nodes.push(n as Text);
   }
   for (const node of nodes) {
     const parts = splitEmoteText(node.data, table);

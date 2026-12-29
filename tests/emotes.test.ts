@@ -64,13 +64,6 @@ test('splitEmoteText: punctuation next to a word is allowed, and kept', () => {
   assert.equal(flat(splitEmoteText('(:3)', t)), '(<:3>)');
 });
 
-test('splitEmoteText: a backslash keeps a word as a word', () => {
-  const t = table('Nice', 'KEKW');
-  assert.equal(flat(splitEmoteText('\\Nice work', t)), 'Nice work');
-  assert.equal(flat(splitEmoteText('so \\KEKW, yes', t)), 'so KEKW, yes');
-  assert.equal(flat(splitEmoteText('a \\nothing here', t)), 'a \\nothing here', 'a backslash before something that is not an emote is left alone');
-});
-
 test('splitEmoteText: spacing and newlines are preserved exactly', () => {
   const t = table('KEKW');
   assert.equal(flat(splitEmoteText('  a  KEKW \n\t KEKW  ', t)), '  a  <KEKW> \n\t <KEKW>  ');
