@@ -266,3 +266,18 @@ nav.pages .navtag.info { background: var(--info); } nav.pages .navtag.ok { backg
 .tag-select { font: inherit; }
 
 .tag-pick { display: inline-flex; align-items: center; gap: .3rem; font-size: .9em; }
+
+/* tables */
+.content .table-wrap { overflow-x: auto; margin: 1rem 0; }
+.content table { border-collapse: collapse; min-width: 50%; }
+.content th, .content td { border: 1px solid var(--line); padding: .35rem .7rem; text-align: left; vertical-align: top; }
+.content th { background: var(--surface); font-weight: 600; }
+.content .align-center { text-align: center; }
+.content .align-right { text-align: right; }
+
+/* code blocks, ordered/task lists, strikethrough */
+.content pre { margin: 1rem 0; line-height: 1.45; }
+.content pre code { font-size: .9em; white-space: pre; }
+.content li:has(> input[type="checkbox"]:first-child) { list-style: none; margin-left: -1.3rem; }
+.content li > input[type="checkbox"] { margin-right: .45rem; vertical-align: middle; }
+.content del { opacity: .65; }

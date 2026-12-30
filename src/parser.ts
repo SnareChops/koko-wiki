@@ -88,8 +88,16 @@ const IMAGE_RE = /!\[([^\]]*)\](?:\{([^}]*)\})?\(((?:[^()]|\([^()]*\))*)\)/g // 
 const LINK_RE = /\[([^\]]+)\](?:\{([^}]*)\})?\(((?:[^()]|\([^()]*\))*)\)/g // url may hold one level of ()
 const BOLD_RE = /\*\*(?:\{([^}]*)\})?(.+?)\*\*/g
 const ITALIC_RE = /\*(?:\{([^}]*)\})?(.+?)\*/g
+const STRIKE_RE = /~~(?:\{([^}]*)\})?(.+?)~~/g
+// _ and __ only open/close at the edge of a word, so snake_case_names are left alone
+const BOLD_US_RE = /(?<![\p{L}\p{N}_])__(?:\{([^}]*)\})?(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu
+const ITALIC_US_RE = /(?<![\p{L}\p{N}_])_(?:\{([^}]*)\})?(?=[^\s_])(.+?)(?<=\S)_(?![\p{L}\p{N}_])/gu
 const CODE_RE = /`([^`]+?)`/g
-const ESCAPE_RE = /(^|[\s(\["'])\\(?=[\p{L}\p{N}])(\S*)|\\\\/gu // \word, or \\
+const ESCAPE_RE = /(^|[\s(\["'])\\(?=[\p{L}\p{N}])(\S*)/gu // \word: a word that is not an emote
+// A backslash before any ASCII punctuation mark shows the mark itself: \* \_ \[ \# \\ ...
+const PUNCT_ESCAPE_RE = /\\([!-/:-@[-`{-~])/
+// {...} is left alone, so an attribute block sees exactly what was typed
+const CODE_OR_ESCAPE_RE = new RegExp(`${CODE_RE.source}|${PUNCT_ESCAPE_RE.source}|(\\{[^{}\`\\n]*\\})`, 'g')
 
 function inlineInto(text: string, stash: string[]): string {
   const hold = (html: string): string => {
@@ -98,7 +106,9 @@ function inlineInto(text: string, stash: string[]): string {
   }
 
   // Order matters: code first so its contents are never parsed as markup.
-  let s = text.replace(CODE_RE, (_, code: string) => hold(`<code>${escapeHtml(code)}</code>`))
+  // (One pass, left to right: a backslash inside a code span is just a backslash, and "\`" never opens one.)
+  let s = text.replace(CODE_OR_ESCAPE_RE, (whole: string, code: string | undefined, mark: string | undefined) =>
+    code !== undefined ? hold(`<code>${escapeHtml(code.replace(/\n/g, ' '))}</code>`) : mark !== undefined ? hold(escapeHtml(mark)) : whole)
 
   // Links by name. Which page the name means is decided at render time (render.ts), not here.
   s = s.replace(WIKI_RE, (whole: string, inner: string) => {
@@ -132,13 +142,25 @@ function inlineInto(text: string, stash: string[]): string {
   s = s.replace(BOLD_RE, (_, attrs: string | undefined, t: string) =>
     hold(`<strong${renderAttrs(attrs)}>${inlineInto(t, stash)}</strong>`))
 
+  s = s.replace(STRIKE_RE, (_, attrs: string | undefined, t: string) =>
+    hold(`<del${renderAttrs(attrs)}>${inlineInto(t, stash)}</del>`))
+
+  s = s.replace(BOLD_US_RE, (_, attrs: string | undefined, t: string) =>
+    hold(`<strong${renderAttrs(attrs)}>${inlineInto(t, stash)}</strong>`))
+
   s = s.replace(ITALIC_RE, (_, attrs: string | undefined, t: string) =>
     hold(`<em${renderAttrs(attrs)}>${inlineInto(t, stash)}</em>`))
 
+  s = s.replace(ITALIC_US_RE, (_, attrs: string | undefined, t: string) =>
+    hold(`<em${renderAttrs(attrs)}>${inlineInto(t, stash)}</em>`))
+
   // A backslash that starts a word keeps the word as plain text: "\\Monday" shows "Monday" and is never
-  // swapped for an emote (render.ts skips [data-literal]). "\\\\" shows one "\\". Any other backslash stays as written.
-  s = s.replace(ESCAPE_RE, (whole: string, lead: string | undefined, word: string | undefined) =>
-    word === undefined ? '\\' : `${lead}${hold(`<span data-literal>${escapeHtml(word)}</span>`)}`)
+  // swapped for an emote (render.ts skips [data-literal]). Any other backslash stays as written.
+  s = s.replace(ESCAPE_RE, (_: string, lead: string, word: string) =>
+    `${lead}${hold(`<span data-literal>${escapeHtml(word)}</span>`)}`)
+
+  // A line break inside a paragraph (the block pass only leaves "\n" where one was asked for).
+  s = s.replace(/\n/g, () => hold('<br>'))
 
   return escapeHtml(s)
 }
@@ -153,14 +175,90 @@ function inline(text: string): string {
 // ---------------------------------------------------------------- blocks
 
 const HEADING_RE = /^(#{1,6})(?:\{([^}]*)\})?[ \t]+(.*)$/
-const LIST_ITEM_RE = /^[ \t]*[-*](?:\{([^}]*)\})?[ \t]+(\S.*)$/
+const LIST_ITEM_RE = /^([ \t]*)(?:([-*])|(\d{1,9})[.)])(?:\{([^}]*)\})?[ \t]+(\S.*)$/ // - item, * item, 1. item, 1) item
+const FENCE_RE = /^[ \t]{0,3}(`{3,})[ \t]*([^\s`]*)[^`]*$/
+const FENCE_END_RE = /^[ \t]{0,3}(`{3,})[ \t]*$/
+const TASK_RE = /^\[([ xX])\][ \t]+(\S.*)$/
+const MAX_LIST_DEPTH = 8
 const QUOTE_RE = /^[ \t]*>/
+const TABLE_RULE_RE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/ // | --- | :-: | --: |
+const MAX_TABLE_COLUMNS = 50
 const MAX_QUOTE_DEPTH = 8 // bounds recursion on pathological `>>>>>...` input
+
+// ---- lists
+
+interface ListItem { indent: number; ordered: boolean; start: number; attrs: string | undefined; text: string }
+
+function listItemAt(line: string): ListItem | null {
+  const m = LIST_ITEM_RE.exec(line)
+  if (!m) return null
+  return { indent: m[1].replace(/\t/g, '    ').length, ordered: m[3] !== undefined, start: Number(m[3] ?? 1), attrs: m[4], text: m[5] }
+}
+
+/** Only a list that starts at 1 can interrupt a paragraph ("in 1999. Then" must not become a list). */
+const interruptsParagraph = (line: string): boolean => {
+  const it = listItemAt(line)
+  return it !== null && (!it.ordered || it.start === 1)
+}
+
+/** One list (and, inside its items, the lists indented deeper than it). Takes items from pos.i on. */
+function renderList(items: ListItem[], pos: { i: number }, depth: number): string {
+  const first = items[pos.i]!
+  const base = first.indent
+  const lis: string[] = []
+  while (pos.i < items.length) {
+    const it = items[pos.i]!
+    if (it.indent < base || (it.indent === base && it.ordered !== first.ordered)) break
+    pos.i++
+    const task = TASK_RE.exec(it.text.trim())
+    const body = task
+      ? `<input type="checkbox" disabled${task[1] === ' ' ? '' : ' checked'}> ${inline(task[2].trim())}`
+      : inline(it.text.trim())
+    let inner = ''
+    while (pos.i < items.length && items[pos.i]!.indent > base && depth + 1 < MAX_LIST_DEPTH) {
+      inner += `\n${renderList(items, pos, depth + 1)}`
+    }
+    lis.push(`<li${renderAttrs(it.attrs)}>${body}${inner}</li>`)
+  }
+  const tag = first.ordered ? 'ol' : 'ul'
+  const start = first.ordered && first.start !== 1 ? ` start="${first.start}"` : ''
+  return `<${tag}${start}>\n${lis.join('\n')}\n</${tag}>`
+}
+
+/** Cells of one table row. A pipe inside a cell is written \\| ; leading and trailing pipes are optional. */
+function splitRow(line: string): string[] {
+  let t = line.trim()
+  if (t.startsWith('|')) t = t.slice(1)
+  if (/(^|[^\\])\|$/.test(t)) t = t.slice(0, -1)
+  return t.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim())
+}
+
+/** A table starts at a header row that has a pipe, when the next line is a rule row with as many cells. */
+function tableAt(lines: string[], i: number): boolean {
+  if (i + 1 >= lines.length || !lines[i].includes('|') || !TABLE_RULE_RE.test(lines[i + 1]) || !lines[i + 1].includes('-')) return false
+  const n = splitRow(lines[i]).length
+  return n <= MAX_TABLE_COLUMNS && n === splitRow(lines[i + 1]).length && (n > 1 || /\|/.test(lines[i + 1]))
+}
+
+function renderTable(lines: string[], start: number, stop: (line: string) => boolean): [string, number] {
+  const head = splitRow(lines[start])
+  const align = splitRow(lines[start + 1]).map((c) => (c.startsWith(':') ? (c.endsWith(':') ? 'center' : 'left') : c.endsWith(':') ? 'right' : ''))
+  const cell = (tag: string, text: string, k: number) =>
+    `<${tag}${align[k] ? ` class="align-${align[k]}"` : ''}>${inline(text)}</${tag}>`
+  const rows: string[] = []
+  let i = start + 2
+  for (; i < lines.length && lines[i].trim() !== '' && !stop(lines[i]); i++) {
+    const cells = splitRow(lines[i])
+    rows.push(`<tr>${head.map((_, k) => cell('td', cells[k] ?? '', k)).join('')}</tr>`)
+  }
+  const body = rows.length ? `\n<tbody>\n${rows.join('\n')}\n</tbody>` : ''
+  return [`<div class="table-wrap"><table>\n<thead><tr>${head.map((h, k) => cell('th', h, k)).join('')}</tr></thead>${body}\n</table></div>`, i]
+}
 
 function renderBlocks(lines: string[], depth: number): string {
   const out: string[] = []
   const quoteStart = (line: string) => depth < MAX_QUOTE_DEPTH && QUOTE_RE.test(line)
-  const blockStart = (line: string) => HEADING_RE.test(line) || LIST_ITEM_RE.test(line) || quoteStart(line)
+  const blockStart = (line: string) => HEADING_RE.test(line) || interruptsParagraph(line) || quoteStart(line) || FENCE_RE.test(line)
 
   let i = 0
   while (i < lines.length) {
@@ -179,12 +277,24 @@ function renderBlocks(lines: string[], depth: number): string {
       continue
     }
 
-    if (LIST_ITEM_RE.test(line)) {
-      const items: string[] = []
-      for (let m; i < lines.length && (m = LIST_ITEM_RE.exec(lines[i])); i++) {
-        items.push(`<li${renderAttrs(m[1])}>${inline(m[2].trim())}</li>`)
+    const fence = FENCE_RE.exec(line)
+    if (fence) {
+      const code: string[] = []
+      for (i++; i < lines.length; i++) {
+        const end = FENCE_END_RE.exec(lines[i])
+        if (end && end[1].length >= fence[1].length) { i++; break }
+        code.push(lines[i])
       }
-      out.push(`<ul>\n${items.join('\n')}\n</ul>`)
+      const lang = /^[\w+#.-]{1,30}$/.test(fence[2]) ? ` class="language-${fence[2]}"` : ''
+      out.push(`<pre><code${lang}>${escapeHtml(code.join('\n'))}</code></pre>`)
+      continue
+    }
+
+    if (listItemAt(line)) {
+      const items: ListItem[] = []
+      for (let it; i < lines.length && (it = listItemAt(lines[i])); i++) items.push(it)
+      const pos = { i: 0 }
+      while (pos.i < items.length) out.push(renderList(items, pos, 0))
       continue
     }
 
@@ -205,11 +315,27 @@ function renderBlocks(lines: string[], depth: number): string {
       continue
     }
 
-    const para: string[] = []
-    for (; i < lines.length && lines[i].trim() !== '' && (para.length === 0 || !blockStart(lines[i])); i++) {
-      para.push(lines[i].trim())
+    if (tableAt(lines, i)) {
+      const [html, next] = renderTable(lines, i, blockStart)
+      out.push(html)
+      i = next
+      continue
     }
-    out.push(`<p>${inline(para.join(' '))}</p>`)
+
+    // Two spaces (or a backslash) at the end of a line, with more text after it, is a line break.
+    let text = ''
+    let lineBreak = false
+    let strippedSlash = false
+    for (; i < lines.length && lines[i].trim() !== '' && (text === '' || !(blockStart(lines[i]) || tableAt(lines, i))); i++) {
+      const raw = lines[i].replace(/\s+$/, '')
+      const spaces = lines[i].length - raw.length >= 2
+      strippedSlash = /(?<!\\)\\$/.test(raw)
+      const t = (strippedSlash ? raw.slice(0, -1) : raw).trimStart()
+      text += (text === '' ? '' : lineBreak ? '\n' : ' ') + t
+      lineBreak = spaces || strippedSlash
+    }
+    if (strippedSlash) text += '\\' // a backslash on the last line breaks nothing: it stays
+    out.push(`<p>${inline(text)}</p>`)
   }
 
   return out.join('\n')

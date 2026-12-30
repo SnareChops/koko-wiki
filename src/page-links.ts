@@ -13,7 +13,10 @@ import { parseRoute, resolveLink } from './route.ts';
 /** The text with every code span/block blanked out (same length, so offsets still match the original). */
 export function maskCode(md: string): string {
   const blank = (m: string) => m.replace(/[^\n]/g, ' ');
-  return md.replace(/```[\s\S]*?```/g, blank).replace(/`[^`\n]*`/g, blank);
+  // Fenced blocks as the parser sees them: from a fence line to the matching one (or the end of the page)
+  const fenced = md.replace(/^[ \t]{0,3}(`{3,})[^\n`]*\n(?:[\s\S]*?^[ \t]{0,3}\1`*[ \t]*$|[\s\S]*)/gm, blank);
+  // An escaped mark (\[ \] \( ...) is plain text, so it can't start a link; \\ \\ pairs are read left to right.
+  return fenced.replace(/```[\s\S]*?```/g, blank).replace(/`[^`\n]*`/g, blank).replace(/\\[!-/:-@[-`{-~]/g, blank);
 }
 
 // Same shapes as the parser's own patterns (src/parser.ts).

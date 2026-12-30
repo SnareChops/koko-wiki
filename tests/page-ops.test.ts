@@ -205,3 +205,7 @@ test('searchTermsForId: the end of the address, as words', () => {
   assert.equal(searchTermsForId('\0'), '');
   assert.equal(searchTermsForId('a/--/'), 'a');
 });
+
+test('rewriteWikiLinks skips a link whose bracket is escaped, but not one after an escaped backslash', () => {
+  assert.equal(rewriteWikiLinks('\\[[Old]] and [[Old]] and \\\\[[Old]]', (n) => (n === 'Old' ? 'New' : null)), '\\[[Old]] and [[New]] and \\\\[[New]]');
+});
