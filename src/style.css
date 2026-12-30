@@ -15,6 +15,17 @@
   --bg: #14171c; --fg: #e4e7eb; --surface: #1d2127; --accent: #7aa2f7; --on-accent: #0d1117;
   --ok: #5fcf80; --warn: #f0b04a; --danger: #ff7b6b; --info: #7aa2f7; --cursor: #c4a24a;
 }
+:root[data-theme="neon"] {
+  /* From the KokoNuts 3.0 reference sheet: purple-black clothes, cream hair, neon-pink glow, yellow suit, brown ears and tail. */
+  color-scheme: dark;
+  --bg: #130e18; --fg: #f6e7cd; --surface: #201826; --accent: #ff5fd8; --on-accent: #1a0f1c;
+  --ok: #6fdca0; --warn: #f6b81a; --danger: #ff6b7d; --info: #c49bff; --cursor: #b9793a;
+  --line: color-mix(in srgb, #ff5fd8 26%, transparent);
+}
+:root[data-theme="neon"] ::selection { background: color-mix(in srgb, #ff5fd8 45%, transparent); }
+:root[data-theme="neon"] #app > header { box-shadow: 0 1px 18px -8px #ff5fd8; }
+:root[data-theme="neon"] h1, :root[data-theme="neon"] h2 { color: #f6b81a; }
+:root[data-theme="neon"] pre, :root[data-theme="neon"] code { color: #ffd0f4; }
 body { background: var(--bg); color: var(--fg); }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.6 system-ui, sans-serif; }
@@ -267,17 +278,21 @@ nav.pages .navtag.info { background: var(--info); } nav.pages .navtag.ok { backg
 
 .tag-pick { display: inline-flex; align-items: center; gap: .3rem; font-size: .9em; }
 
-/* tables */
-.content .table-wrap { overflow-x: auto; margin: 1rem 0; }
-.content table { border-collapse: collapse; min-width: 50%; }
-.content th, .content td { border: 1px solid var(--line); padding: .35rem .7rem; text-align: left; vertical-align: top; }
-.content th { background: var(--surface); font-weight: 600; }
-.content .align-center { text-align: center; }
-.content .align-right { text-align: right; }
+/* tables: rows divided by hairlines, a tinted header with an accent rule, one rounded outline; shared by the page and the editor preview */
+:is(.content, .preview) .table-wrap { width: fit-content; max-width: 100%; overflow-x: auto; margin: 1rem 0; border: 1px solid var(--line); border-radius: 8px; }
+:is(.content, .preview) table { width: 100%; border-collapse: collapse; font-size: .95em; }
+:is(.content, .preview) th, :is(.content, .preview) td { padding: .5rem .9rem; text-align: left; vertical-align: top; }
+:is(.content, .preview) th { background: color-mix(in srgb, var(--accent) 13%, var(--surface)); border-bottom: 2px solid var(--accent); font-weight: 600; white-space: nowrap; }
+:is(.content, .preview) td { border-top: 1px solid var(--line); }
+:is(.content, .preview) tbody tr:first-child td { border-top: 0; }
+:is(.content, .preview) tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+:is(.content, .preview) tbody tr:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+:is(.content, .preview) .align-center { text-align: center; }
+:is(.content, .preview) .align-right { text-align: right; }
 
 /* code blocks, ordered/task lists, strikethrough */
-.content pre { margin: 1rem 0; line-height: 1.45; }
-.content pre code { font-size: .9em; white-space: pre; }
-.content li:has(> input[type="checkbox"]:first-child) { list-style: none; margin-left: -1.3rem; }
-.content li > input[type="checkbox"] { margin-right: .45rem; vertical-align: middle; }
-.content del { opacity: .65; }
+:is(.content, .preview) pre { margin: 1rem 0; line-height: 1.45; }
+:is(.content, .preview) pre code { font-size: .9em; white-space: pre; }
+:is(.content, .preview) li:has(> input[type="checkbox"]:first-child) { list-style: none; margin-left: -1.3rem; }
+:is(.content, .preview) li > input[type="checkbox"] { margin-right: .45rem; vertical-align: middle; }
+:is(.content, .preview) del { opacity: .65; }

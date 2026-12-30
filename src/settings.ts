@@ -17,6 +17,7 @@ export interface ThemeDef {
 export const THEMES: readonly ThemeDef[] = [
   { id: 'light', label: 'Light' },
   { id: 'dark', label: 'Dark' },
+  { id: 'neon', label: 'Neon' },
 ];
 
 export const SYSTEM_THEME = 'system';
