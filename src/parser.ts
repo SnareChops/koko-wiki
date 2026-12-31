@@ -16,6 +16,7 @@
 import { mediaKindOf } from './media.ts'
 import { splitWikiLink } from './names.ts'
 import { stripFrontmatter } from './frontmatter.ts'
+import { isTimestampStyle, momentOf, plainTimestamp } from './timestamps.ts'
 
 // ---------------------------------------------------------------- escaping
 
@@ -88,6 +89,7 @@ const IMAGE_RE = /!\[([^\]]*)\](?:\{([^}]*)\})?\(((?:[^()]|\([^()]*\))*)\)/g // 
 const LINK_RE = /\[([^\]]+)\](?:\{([^}]*)\})?\(((?:[^()]|\([^()]*\))*)\)/g // url may hold one level of ()
 const BOLD_RE = /\*\*(?:\{([^}]*)\})?(.+?)\*\*/g
 const ITALIC_RE = /\*(?:\{([^}]*)\})?(.+?)\*/g
+const TIMESTAMP_RE = /<t:(\d{1,12})(?::([a-zA-Z]))?>/g // Discord style: <t:1700000000> or <t:1700000000:R>
 const STRIKE_RE = /~~(?:\{([^}]*)\})?(.+?)~~/g
 // _ and __ only open/close at the edge of a word, so snake_case_names are left alone
 const BOLD_US_RE = /(?<![\p{L}\p{N}_])__(?:\{([^}]*)\})?(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu
@@ -109,6 +111,13 @@ function inlineInto(text: string, stash: string[]): string {
   // (One pass, left to right: a backslash inside a code span is just a backslash, and "\`" never opens one.)
   let s = text.replace(CODE_OR_ESCAPE_RE, (whole: string, code: string | undefined, mark: string | undefined) =>
     code !== undefined ? hold(`<code>${escapeHtml(code.replace(/\n/g, ' '))}</code>`) : mark !== undefined ? hold(escapeHtml(mark)) : whole)
+
+  // Discord-style timestamps. Only the moment is stored here; render.ts shows it in the reader's own zone.
+  s = s.replace(TIMESTAMP_RE, (whole: string, secs: string, style: string | undefined) => {
+    const seconds = Number(secs)
+    if (momentOf(seconds) === null || (style !== undefined && !isTimestampStyle(style))) return whole
+    return hold(`<time datetime="${new Date(seconds * 1000).toISOString()}" data-ts="${seconds}" data-ts-style="${style ?? 'f'}">${plainTimestamp(seconds)}</time>`)
+  })
 
   // Links by name. Which page the name means is decided at render time (render.ts), not here.
   s = s.replace(WIKI_RE, (whole: string, inner: string) => {

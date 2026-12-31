@@ -129,7 +129,7 @@ test('deeply nested blockquotes do not blow the stack', () => {
 
 // ---- property: whatever the input, only allowlisted tags/attributes come out
 
-const TAG = /<\/?(p|h[1-6]|ul|ol|li|strong|em|del|br|pre|code|a|blockquote|img|audio|input|div|table|thead|tbody|tr|th|td|span)((?: (?:class|id|title|lang|dir|target|rel|href|alt|aria-label|start|data-[a-z0-9-]+)="[^"<>]*"| controls| preload="none"| disabled| checked| type="checkbox"| data-literal)*)>/g;
+const TAG = /<\/?(p|h[1-6]|ul|ol|li|strong|em|del|br|pre|code|a|blockquote|img|audio|input|div|table|thead|tbody|tr|th|td|span|time)((?: (?:class|id|title|lang|dir|target|rel|href|alt|aria-label|start|datetime|data-[a-z0-9-]+)="[^"<>]*"| controls| preload="none"| disabled| checked| type="checkbox"| data-literal)*)>/g;
 
 function assertOnlyAllowlistedTags(html: string, input: string) {
   const rest = html.replace(TAG, '');
@@ -401,4 +401,23 @@ test('escapes do not apply in code, and an escaped mark cannot open or close any
 
 test('letters, digits and spaces after a backslash are not escapes of this kind', () => {
   assert.equal(parse('C:\\Users\\me and a\\b'), '<p>C:\\Users\\me and a\\b</p>')
+})
+
+// ---- Discord timestamps
+
+test('<t:UNIX> and <t:UNIX:STYLE> become <time> elements holding the moment, with a plain fallback', () => {
+  assert.equal(parse('<t:1543395660>'), '<p><time datetime="2018-11-28T09:01:00.000Z" data-ts="1543395660" data-ts-style="f">2018-11-28 09:01 UTC</time></p>')
+  for (const style of ['t', 'T', 'd', 'D', 'f', 'F', 'R']) {
+    assert.match(parse(`see <t:1543395660:${style}>.`), new RegExp(`^<p>see <time [^>]*data-ts-style="${style}">[^<]*</time>\\.</p>$`))
+  }
+  assert.match(parse('**<t:1543395660:R>** and [x <t:1543395660:t>](/a)'), /<strong><time .*<\/time><\/strong> and <a href="\/a">x <time /)
+})
+
+test('not a timestamp: bad style, too many digits, no digits, escaped, in code', () => {
+  assert.equal(parse('<t:1543395660:x>'), '<p>&lt;t:1543395660:x&gt;</p>')
+  assert.equal(parse('<t:9999999999999>'), '<p>&lt;t:9999999999999&gt;</p>')
+  assert.equal(parse('<t:abc> <t:> <t:1:R'), '<p>&lt;t:abc&gt; &lt;t:&gt; &lt;t:1:R</p>')
+  assert.equal(parse('\\<t:1543395660>'), '<p>&lt;t:1543395660&gt;</p>')
+  assert.equal(parse('`<t:1543395660>`'), '<p><code>&lt;t:1543395660&gt;</code></p>')
+  assert.doesNotThrow(() => parse('<t:999999999999> <t:000000000000:R>'), 'huge but in-range numbers are handled')
 })

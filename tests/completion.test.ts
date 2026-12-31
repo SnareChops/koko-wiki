@@ -118,3 +118,53 @@ test('an accepted emote is the bare name, followed by a space unless something a
   assert.deepEqual(applyCandidate('say :x.', t('say :x.', 4, 6), xdx), { from: 4, to: 6, text: 'xdx' }, 'punctuation follows');
   assert.deepEqual(applyCandidate('say :xabc', t('say :xabc', 4, 6), xdx), { from: 4, to: 6, text: 'xdx ' }, 'glued to a word: keep them apart');
 });
+
+// ---- <t: timestamps
+
+import { timeCandidates, type TimeEnv } from '../src/completion.ts';
+const ENV: TimeEnv = { now: Date.UTC(2026, 11, 30, 12, 0, 0), timeZone: 'America/New_York', locale: 'en-US' };
+
+test('"<t:" opens the time trigger, spaces allowed, but not in code, escaped, or once ">" is typed', () => {
+  assert.deepEqual(at('Starts <t:'), { kind: 'time', from: 7, to: 10, query: '' });
+  assert.deepEqual(at('Starts <t:2026-12-31 20:00'), { kind: 'time', from: 7, to: 26, query: '2026-12-31 20:00' });
+  assert.equal(at('Starts `<t:2026'), null);
+  assert.equal(at('Starts \\<t:2026'), null);
+  assert.equal(at('Starts <t:2026-12-31>'), null);
+  assert.equal(at('a < t:'), null);
+  assert.equal(at('```\n<t:2026'), null);
+});
+
+test('a date that reads: a note on how it was read, then the seven styles, each inserting the full tag', () => {
+  const c = timeCandidates('2026-12-31T20:00:00Z', ENV);
+  assert.equal(c.length, 8);
+  assert.ok(c[0].hint && /^Reads as Thursday, December 31, 2026.*3:00 PM$/.test(c[0].label), c[0].label);
+  assert.equal(c[0].detail, 'zone as typed');
+  assert.deepEqual(c.slice(1).map((x) => x.insert), ['t', 'T', 'd', 'D', 'f', 'F', 'R'].map((s) => `<t:1798747200:${s}>`));
+  assert.deepEqual(c.slice(1).map((x) => x.detail), ['Short time', 'Long time', 'Short date', 'Long date', 'Date and time', 'Full date and time', 'Relative']);
+  assert.equal(c[1].label, '3:00 PM') // 20:00Z in New York
+  assert.equal(c[7].label, 'tomorrow')
+});
+
+test('a date with no zone is read in the editor\'s zone, and says so; Unix seconds say so too', () => {
+  assert.equal(timeCandidates('2026-12-31 20:00', ENV)[0].detail, 'New York time');
+  assert.equal(timeCandidates('2026-12-31 20:00', { ...ENV, timeZone: 'UTC' })[0].detail, 'UTC time');
+  assert.equal(timeCandidates('1798747200', ENV)[0].detail, 'Unix time');
+});
+
+test('nothing readable yet: one hint that cannot be chosen; a hand-typed <t:UNIX:STYLE does not interfere', () => {
+  for (const q of ['', '2026', '2026-12', 'soon']) {
+    const c = timeCandidates(q, ENV);
+    assert.equal(c.length, 1, q);
+    assert.ok(c[0].hint && /Type a date/.test(c[0].label), q);
+  }
+  assert.deepEqual(timeCandidates('1798747200:', ENV), []);
+  assert.deepEqual(timeCandidates('1798747200:R', ENV), []);
+});
+
+test('choosing a time suggestion replaces "<t:…" and a ">" already after the cursor', () => {
+  const text = 'at <t:2026-12-31 20:00> ok';
+  const t = findTrigger(text, 22)!;
+  const edit = applyCandidate(text, t, { kind: 'time', label: '', detail: '', insert: '<t:1798747200:F>' });
+  assert.deepEqual(edit, { from: 3, to: 23, text: '<t:1798747200:F>' });
+  assert.equal(text.slice(0, edit.from) + edit.text + text.slice(edit.to), 'at <t:1798747200:F> ok');
+});

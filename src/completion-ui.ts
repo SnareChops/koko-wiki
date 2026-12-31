@@ -39,6 +39,8 @@ export function attachCompletion(area: HTMLElement, getSurface: () => EditorSurf
   let trigger: Trigger | null = null;
   let items: Candidate[] = [];
   let selected = 0;
+  const firstChoice = (): number => Math.max(0, items.findIndex((c) => !c.hint));
+  const hasChoice = (): boolean => items.some((c) => !c.hint); // only a hint showing: the keys stay the editor's
 
   const close = () => {
     if (popup.hidden && trigger === null) return;
@@ -59,6 +61,7 @@ export function attachCompletion(area: HTMLElement, getSurface: () => EditorSurf
     } else if (c.kind === 'audio') {
       visual = '<span class="kind">audio</span>';
     }
+    if (c.hint) return `<div role="option" aria-disabled="true" id="${id}-${i}" class="item hint"><span class="label">${esc(c.label)}</span><span class="detail">${esc(c.detail)}</span></div>`;
     return `<div role="option" id="${id}-${i}" class="item${i === selected ? ' sel' : ''}" aria-selected="${i === selected}" data-i="${i}">` +
       `${visual}<span class="label">${esc(c.label)}</span><span class="detail">${esc(c.detail)}</span></div>`;
   };
@@ -80,7 +83,8 @@ export function attachCompletion(area: HTMLElement, getSurface: () => EditorSurf
     popup.hidden = false;
     popup.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
     place();
-    live.textContent = `${items.length} suggestion${items.length === 1 ? '' : 's'}`;
+    const n = items.filter((c) => !c.hint).length;
+    live.textContent = n === 0 ? items[0]?.label ?? '' : `${n} suggestion${n === 1 ? '' : 's'}`;
   };
 
   const update = () => {
@@ -89,16 +93,16 @@ export function attachCompletion(area: HTMLElement, getSurface: () => EditorSurf
     const found = t ? candidatesFor(t, host) : [];
     if (!t || found.length === 0) return close();
     const same = trigger && trigger.kind === t.kind && trigger.from === t.from && trigger.query === t.query;
-    if (!same) selected = 0;
     trigger = t;
     items = found;
+    if (!same || items[selected]?.hint) selected = firstChoice();
     render();
   };
 
   const accept = (i = selected) => {
     const s = getSurface();
     const c = items[i];
-    if (!trigger || !c) return;
+    if (!trigger || !c || c.hint) return;
     const edit = applyCandidate(s.getValue(), trigger, c);
     close();
     s.replaceRange(edit.from, edit.to, edit.text);
@@ -106,12 +110,13 @@ export function attachCompletion(area: HTMLElement, getSurface: () => EditorSurf
   };
 
   const move = (by: number) => {
-    selected = (selected + by + items.length) % items.length;
+    do selected = (selected + by + items.length) % items.length; while (items[selected]!.hint);
     render();
   };
 
   area.addEventListener('keydown', (e) => {
     if (popup.hidden || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!hasChoice()) { if (e.key === 'Escape') { close(); e.preventDefault(); e.stopPropagation(); } return; }
     if (e.key === 'ArrowDown') move(1);
     else if (e.key === 'ArrowUp') move(-1);
     else if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) accept();

@@ -7,6 +7,7 @@ import { parse } from './parser.ts';
 import { resolveLink, routeHash } from './route.ts';
 import type { NameResolution } from './names.ts';
 import { emoteUrl, splitEmoteText, type EmoteTable } from './emotes.ts';
+import { formatTimestamp, fullTimestamp, isTimestampStyle } from './timestamps.ts';
 import { mediaKindOf, resolveMediaRef } from './media.ts';
 
 export interface RenderOptions {
@@ -85,6 +86,7 @@ export function renderMarkdown(src: string, pageId: string, opts: RenderOptions 
     }
   }
 
+  showTimestamps(tpl.content);
   if (opts.emotes && opts.emotes.size > 0) drawEmotes(tpl.content, opts.emotes);
   return tpl.innerHTML;
 }
@@ -99,7 +101,7 @@ function drawEmotes(root: DocumentFragment, table: EmoteTable): void {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    if (!(n.parentElement?.closest('code, pre, .media-missing, .wikilink-missing, [data-literal]'))) nodes.push(n as Text);
+    if (!(n.parentElement?.closest('code, pre, .media-missing, .wikilink-missing, [data-literal], time'))) nodes.push(n as Text);
   }
   for (const node of nodes) {
     const parts = splitEmoteText(node.data, table);
@@ -120,5 +122,25 @@ function drawEmotes(root: DocumentFragment, table: EmoteTable): void {
       frag.append(img);
     }
     node.replaceWith(frag);
+  }
+}
+
+/** <time data-ts> from the parser -> the moment in this reader's time zone and language, full date on hover. */
+export function showTimestamps(root: ParentNode, now = Date.now()): void {
+  for (const t of root.querySelectorAll<HTMLElement>('time[data-ts]')) {
+    const seconds = Number(t.getAttribute('data-ts'));
+    const style = t.getAttribute('data-ts-style') ?? 'f';
+    if (!isTimestampStyle(style)) continue;
+    const text = formatTimestamp(seconds, style, now);
+    if (text !== '') t.textContent = text;
+    t.title = fullTimestamp(seconds);
+  }
+}
+
+/** "3 minutes ago" goes stale; call now and then on the page. Only touches the relative ones. */
+export function refreshRelativeTimes(root: ParentNode, now = Date.now()): void {
+  for (const t of root.querySelectorAll<HTMLElement>('time[data-ts-style="R"]')) {
+    const text = formatTimestamp(Number(t.getAttribute('data-ts')), 'R', now);
+    if (text !== '' && t.textContent !== text) t.textContent = text;
   }
 }

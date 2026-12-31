@@ -296,3 +296,15 @@ nav.pages .navtag.info { background: var(--info); } nav.pages .navtag.ok { backg
 :is(.content, .preview) li:has(> input[type="checkbox"]:first-child) { list-style: none; margin-left: -1.3rem; }
 :is(.content, .preview) li > input[type="checkbox"] { margin-right: .45rem; vertical-align: middle; }
 :is(.content, .preview) del { opacity: .65; }
+
+/* timestamp dialog */
+dialog.tsdialog { width: min(34rem, 94vw); }
+.pageop-form select { font: inherit; padding: .4rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.ts-styles { display: flex; flex-direction: column; gap: .15rem; margin: 0; padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
+.ts-styles legend { font-weight: 600; padding: 0 .3rem; }
+.pageop-form label.ts-style { flex-direction: row; align-items: baseline; gap: .6rem; font-weight: 400; padding: .2rem .3rem; border-radius: 4px; cursor: pointer; }
+.pageop-form label.ts-style:has(input:checked) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pageop-form .ts-style input { padding: 0; accent-color: var(--accent); }
+.ts-name { min-width: 9.5rem; opacity: .75; }
+.ts-sample { font-weight: 600; }
+.completion .item.hint { opacity: .75; cursor: default; font-size: .9em; }

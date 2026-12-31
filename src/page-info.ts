@@ -57,6 +57,7 @@ export function searchTermsForId(id: string): string {
 export function plainText(md: string): string {
   return stripFrontmatter(md)
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<t:\d{1,12}(?::[a-zA-Z])?>/g, ' ') // timestamps are moments, not words
     .replace(/!\[([^\]]*)\](?:\{[^}]*\})?\((?:[^()]|\([^()]*\))*\)/g, ' $1 ') // image/audio: keep the description
     .replace(/\[\[([^\[\]\n|]*)\|([^\[\]\n]*)\]\]/g, '$2') // [[Page|label]]: the label
     .replace(/\[\[([^\[\]\n]*)\]\]/g, '$1') // [[Page]]

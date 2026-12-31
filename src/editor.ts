@@ -1,6 +1,7 @@
 import { renderMarkdown } from './render.ts';
 import { defaultTitle, pageName } from './page-info.ts';
 import { askPageOp } from './page-op-dialog.ts';
+import { askTimestamp } from './timestamp-dialog.ts';
 import { TAGS, findTag, tagChip } from './tags.ts';
 import { tagOf, withTag } from './frontmatter.ts';
 import { planMove, planRename, type PageEdit, type PageOpsEnv } from './page-ops.ts';
@@ -77,6 +78,7 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
         <span class="status" role="status"></span>
         <span class="spacer"></span>
         <button type="button" data-act="attach" title="Add an image or an audio file (or drop / paste one into the editor)">Add image / audio…</button>
+        <button type="button" data-act="timestamp" title="Insert a date and time that shows in each reader's own time zone">Timestamp…</button>
         <input type="file" class="file-input" multiple accept="${MEDIA_ACCEPT}" hidden aria-label="Choose images or audio to add">
         <button type="button" data-act="preview" aria-controls="editor-preview"></button>
         <label class="tag-pick" title="Mark the page, e.g. as needing an update. Shown at the top right of the page."><span>Tag</span>
@@ -291,6 +293,11 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
     const act = (e.target as HTMLElement).closest('button')?.dataset.act;
     if (act === 'attach') {
       fileInput.click();
+    } else if (act === 'timestamp') {
+      const tag = await askTimestamp();
+      if (tag === null || unmounted) return;
+      surface.insertAtCursor(tag);
+      surface.focus();
     } else if (act === 'preview') {
       settings.set({ previewVisible: !settings.get().previewVisible });
     } else if (act === 'revert') {

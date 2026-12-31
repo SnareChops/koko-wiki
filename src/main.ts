@@ -1,5 +1,5 @@
 import './style.css';
-import { renderMarkdown } from './render.ts';
+import { refreshRelativeTimes, renderMarkdown } from './render.ts';
 import { search, loadSearch, setDraftOverlay, type Hit } from './search.ts';
 import { DraftStore, statusOf, type DraftStatus } from './drafts.ts';
 import { mountEditor, type PageHost } from './editor.ts';
@@ -497,6 +497,7 @@ main.addEventListener('click', async (e) => {
 
 // Page links are plain `<a href="#/...">`, so the browser does the navigation; we just render.
 window.addEventListener('hashchange', () => void showRoute());
+setInterval(() => refreshRelativeTimes(document), 30_000); // "5 minutes ago" keeps counting while the page stays open
 results.addEventListener('click', (e) => {
   if ((e.target as Element).closest('a')) results.hidden = true;
 });

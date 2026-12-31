@@ -3,11 +3,13 @@
 //   [[Get      -> pages, by name         inserts  [[Getting started]]
 //   ![intro    -> images and audio       inserts  ![intro](/media/intro-1a2b3c4d.png)
 //   :KEK       -> emotes (2+ letters)    inserts  KEKW   (the ":" only opens the list; an emote is just a word)
+//   <t:2026-12-31 20:00 -> the 7 timestamp styles   inserts  <t:1798747200:F>
 import { buildNameIndex, resolveName, type NamedPage } from './names.ts';
 import { emoteUrl, type Emote } from './emotes.ts';
 import { mediaKindOf } from './media.ts';
+import { STYLE_NAMES, TIMESTAMP_STYLES, formatTimestamp, parseMoment, timestampTag, zoneNote } from './timestamps.ts';
 
-export type TriggerKind = 'page' | 'media' | 'emote';
+export type TriggerKind = 'page' | 'media' | 'emote' | 'time';
 
 export interface Trigger {
   kind: TriggerKind;
@@ -38,6 +40,8 @@ export function findTrigger(text: string, cursor: number): Trigger | null {
     ['media', /!\[([^\[\]\n]*)$/],
     // a ":" that starts a word (like chat clients), then 2+ characters of the emote's name
     ['emote', /(?<![^\s(*"']):([^\s`]{2,40})$/],
+    // <t: then a date, which may hold spaces ("2026-12-31 20:00"); typing the ">" yourself ends it
+    ['time', /(?<!\\)<t:([^<>\n]{0,40})$/],
   ] as const) {
     const m = re.exec(before);
     if (m) found.push({ kind, from: base + m.index, to: cursor, query: m[1] });
@@ -46,7 +50,9 @@ export function findTrigger(text: string, cursor: number): Trigger | null {
 }
 
 export interface Candidate {
-  kind: 'page' | 'image' | 'audio' | 'emote';
+  kind: 'page' | 'image' | 'audio' | 'emote' | 'time';
+  /** Explains something instead of offering it: can't be chosen. */
+  hint?: boolean;
   label: string;
   /** Smaller text beside it: a page's path, a file's path. */
   detail: string;
@@ -98,7 +104,25 @@ export interface Sources {
   emotes(): Emote[];
 }
 
-export function candidatesFor(t: Trigger, src: Sources, limit = 8): Candidate[] {
+export interface TimeEnv { now: number; timeZone: string; locale?: string }
+const browserEnv = (): TimeEnv => ({ now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+
+/** Types a date after "<t:" -> what it reads as, then the seven ways to show it. */
+export function timeCandidates(query: string, env: TimeEnv): Candidate[] {
+  if (/^\d+:[a-zA-Z]?$/.test(query)) return []; // typing a whole <t:UNIX:STYLE> by hand: stay out of the way
+  const seconds = parseMoment(query, 'local');
+  if (seconds === null) {
+    return [{ kind: 'time', hint: true, label: 'Type a date and time, e.g. 2026-12-31 20:00', detail: 'or Unix seconds', insert: '' }];
+  }
+  const out: Candidate[] = [{ kind: 'time', hint: true, label: `Reads as ${formatTimestamp(seconds, 'F', env.now, env.locale, env.timeZone)}`, detail: zoneNote(query, env.timeZone), insert: '' }];
+  for (const style of TIMESTAMP_STYLES) {
+    out.push({ kind: 'time', label: formatTimestamp(seconds, style, env.now, env.locale, env.timeZone), detail: STYLE_NAMES[style], insert: timestampTag(seconds, style) });
+  }
+  return out;
+}
+
+export function candidatesFor(t: Trigger, src: Sources, limit = 8, env: TimeEnv = browserEnv()): Candidate[] {
+  if (t.kind === 'time') return timeCandidates(t.query, env);
   if (t.kind === 'emote') {
     return rank(src.emotes(), t.query, (e) => [e.name], limit).map((e) => ({
       kind: 'emote', label: e.name, detail: e.animated ? 'animated' : '', insert: e.name, picture: emoteUrl(e),
@@ -124,6 +148,7 @@ export function candidatesFor(t: Trigger, src: Sources, limit = 8): Candidate[] 
 export function applyCandidate(text: string, t: Trigger, c: Candidate): { from: number; to: number; text: string } {
   let to = t.to;
   if (t.kind === 'page' && text.startsWith(']]', to)) to += 2;
+  if (t.kind === 'time' && text.startsWith('>', to)) to += 1;
   // An emote only counts as one when it is a word of its own, so follow it with a space (as chat clients do)
   // unless something already separates it from what comes next.
   const next = text[to];
