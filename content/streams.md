@@ -1,3 +1,7 @@
+---
+tag: needs-updating
+---
+
 # Streams and segments
 
 ## Platforms
@@ -6,19 +10,23 @@
 - **YouTube:** videos and stream archives.
 - **X (Twitter):** @KokoNutsVT
 
-## Recurring segments
+## Typical Schedule
 
-Stream titles on a database listing mention these regular segments:
-
-- **Monkey Monday**
-- **Torture Tuesday**
-- **Media Share**: watching and reacting to community-submitted media
-
-Titles also end with command hints such as `!supps`, `!yt` and `!tts`, which are chat commands.
+| **Name** | **Start Time** | **End Time** | **Typical Content** |
+| --- | --- | --- | --- |
+| **Various Names** | <every:fri 20:00 America/Chicago> | <every:sat 00:00 America/Chicago> | Yapping
+| **Various Names** | <every:sat 20:00 America/Chicago> | <every:sun 00:00 America/Chicago> | Yapping
+| **Torture Tuesday** | <every:sun 20:00 America/Chicago> | <every:mon 00:00 America/Chicago> | \Chat tortures a guest
+| **Monkey \Monday** | <every:mon 20:00 America/Chicago> | <every:tue 00:00 America/Chicago> | \Chat submitted meme react
 
 ## Notable events
 
-- **Redebut subathon, 10 February 2023:** introduced the robot-arm model (see [Models and avatars](models)).
+| **Event** | **Date** | |
+| --- | --- | --- |
+| **Debut** | ?? | |
+| **2.0 Subathon** | 10 February 2023 | Introduced the 2.0 robot arm model |    
+
+- **1.0 subathon:** 10 February 2023 -  introduced the robot-arm model (see [Models and avatars](models)).
 - **December 2023:** a Neuro-sama birthday subathon included a collab with Koko.
 - **100k Twitch followers:** celebrated on a stream titled "We're so back! Watching some Long Drive clips and celebrating 100k followers" (year not shown on the listing).
 - **June 2024:** a Twitch suspension is reported, with Koko returning shortly afterward.
