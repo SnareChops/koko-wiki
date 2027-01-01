@@ -16,6 +16,7 @@
 import { mediaKindOf } from './media.ts'
 import { splitWikiLink } from './names.ts'
 import { stripFrontmatter } from './frontmatter.ts'
+import { parseSchedule, plainSchedule, scheduleKey } from './schedule.ts'
 import { isTimestampStyle, momentOf, plainTimestamp } from './timestamps.ts'
 
 // ---------------------------------------------------------------- escaping
@@ -90,6 +91,7 @@ const LINK_RE = /\[([^\]]+)\](?:\{([^}]*)\})?\(((?:[^()]|\([^()]*\))*)\)/g // ur
 const BOLD_RE = /\*\*(?:\{([^}]*)\})?(.+?)\*\*/g
 const ITALIC_RE = /\*(?:\{([^}]*)\})?(.+?)\*/g
 const TIMESTAMP_RE = /<t:(\d{1,12})(?::([a-zA-Z]))?>/g // Discord style: <t:1700000000> or <t:1700000000:R>
+const EVERY_RE = /<every:([^<>\n]{1,80})>/g // weekly schedule: <every:fri 20:00 America/Chicago>
 const STRIKE_RE = /~~(?:\{([^}]*)\})?(.+?)~~/g
 // _ and __ only open/close at the edge of a word, so snake_case_names are left alone
 const BOLD_US_RE = /(?<![\p{L}\p{N}_])__(?:\{([^}]*)\})?(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu
@@ -117,6 +119,12 @@ function inlineInto(text: string, stash: string[]): string {
     const seconds = Number(secs)
     if (momentOf(seconds) === null || (style !== undefined && !isTimestampStyle(style))) return whole
     return hold(`<time datetime="${new Date(seconds * 1000).toISOString()}" data-ts="${seconds}" data-ts-style="${style ?? 'f'}">${plainTimestamp(seconds)}</time>`)
+  })
+
+  // Weekly schedules. Only the weekday, time and zone name are stored; render.ts shows them in the reader's own zone.
+  s = s.replace(EVERY_RE, (whole: string, inner: string) => {
+    const schedule = parseSchedule(inner)
+    return schedule === null ? whole : hold(`<time data-every="${escapeAttr(scheduleKey(schedule))}">${escapeHtml(plainSchedule(schedule))}</time>`)
   })
 
   // Links by name. Which page the name means is decided at render time (render.ts), not here.

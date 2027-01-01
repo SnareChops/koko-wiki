@@ -8,6 +8,7 @@ import { resolveLink, routeHash } from './route.ts';
 import type { NameResolution } from './names.ts';
 import { emoteUrl, splitEmoteText, type EmoteTable } from './emotes.ts';
 import { formatTimestamp, fullTimestamp, isTimestampStyle } from './timestamps.ts';
+import { parseSchedule, viewSchedule } from './schedule.ts';
 import { mediaKindOf, resolveMediaRef } from './media.ts';
 
 export interface RenderOptions {
@@ -87,6 +88,7 @@ export function renderMarkdown(src: string, pageId: string, opts: RenderOptions 
   }
 
   showTimestamps(tpl.content);
+  showSchedules(tpl.content);
   if (opts.emotes && opts.emotes.size > 0) drawEmotes(tpl.content, opts.emotes);
   return tpl.innerHTML;
 }
@@ -134,6 +136,17 @@ export function showTimestamps(root: ParentNode, now = Date.now()): void {
     const text = formatTimestamp(seconds, style, now);
     if (text !== '') t.textContent = text;
     t.title = fullTimestamp(seconds);
+  }
+}
+
+/** <time data-every> from the parser -> "Saturdays at 3:00 AM" in this reader's zone, the original schedule on hover. */
+export function showSchedules(root: ParentNode, now = Date.now()): void {
+  for (const t of root.querySelectorAll<HTMLElement>('time[data-every]')) {
+    const schedule = parseSchedule(t.getAttribute('data-every') ?? '');
+    if (schedule === null) continue;
+    const view = viewSchedule(schedule, now);
+    if (t.textContent !== view.text) t.textContent = view.text;
+    t.title = view.title;
   }
 }
 

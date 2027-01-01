@@ -14,4 +14,4 @@ A fan wiki about **KokoNuts** (also written Koko D. Nuts), an independent Englis
 
 ## About this wiki
 
-New to editing? Read [Getting started](getting-started). Turn on **Edit mode**, change as many pages as you like, then submit everything as one pull request.
+New to editing? Read [Getting started](getting-started). Turn on **Edit mode**, change as many pages as you like, then submit everything as one pull request. The [Syntax cheat sheet](syntax) lists everything a page can contain.
