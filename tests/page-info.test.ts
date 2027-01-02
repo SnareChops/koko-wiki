@@ -29,8 +29,8 @@ test('makeDoc: the name is the file name, headings and plain text come from the 
 test('a page is named after its file, whatever its heading says', () => {
   assert.equal(makeDoc('guides/getting-started', '# Welcome\n\nhi').name, 'Getting started');
   assert.equal(makeDoc('guides/x-y', 'no heading').name, 'X y');
-  assert.equal(pageName('Index'.toLowerCase()), 'Home'); // the home page
-  assert.equal(pageName('a/index'), 'Index'); // only the top-level one is "Home"
+  assert.equal(pageName('Index'.toLowerCase()), 'Koko'); // the home page
+  assert.equal(pageName('a/index'), 'Index'); // only the top-level one is "Koko"
   assert.equal(pageName('snake_case_name'), 'Snake case name');
   assert.ok(makeDoc('x', '# Heading words\n').headings.includes('Heading words')); // still searchable
 });

@@ -34,7 +34,7 @@ export function slugify(input: string): string {
  * "# heading" inside the article is just article text and may say something else.
  */
 export function pageName(id: string): string {
-  return id === 'index' ? 'Home' : defaultTitle(id);
+  return id === 'index' ? 'Koko' : defaultTitle(id);
 }
 
 export function defaultTitle(id: string): string {

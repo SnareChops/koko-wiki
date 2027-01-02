@@ -287,9 +287,15 @@ function mergedPages(): NavPage[] {
 
 // Folders in the sidebar open and close; which ones are open is remembered per site directory.
 const NAV_KEY = `kokowiki:navopen:${new URL('.', location.href).pathname}`;
+// Nothing remembered yet (a first visit): top-level folders start open, except the ones in NAV_CLOSED.
+const NAV_CLOSED = new Set(['wiki-internals']);
+let navSeeded = false;
 const navOpen = new Set<string>((() => {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(NAV_KEY) ?? '[]');
+    const raw = localStorage.getItem(NAV_KEY);
+    if (raw === null) return [];
+    navSeeded = true;
+    const v: unknown = JSON.parse(raw);
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   } catch { return []; }
 })());
@@ -307,8 +313,8 @@ function navItem(n: TreeNode<NavPage>, current: string): string {
   const open = navOpen.has(n.path);
   const name = labelOf(n);
   const label = p ? link : `<button type="button" class="folder-label" data-toggle="${esc(n.path)}">${esc(name)}</button>`;
-  return `<li class="folder${open ? ' open' : ''}"><div class="row">` +
-    `<button type="button" class="twisty" data-toggle="${esc(n.path)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(name)}"></button>${label}</div>` +
+  return `<li class="folder${open ? ' open' : ''}"><div class="row">${label}` +
+    `<button type="button" class="twisty" data-toggle="${esc(n.path)}" aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Expand'} ${esc(name)}"></button></div>` +
     `<ul${open ? '' : ' hidden'}>${n.children.map((c) => navItem(c, current)).join('')}</ul></li>`;
 }
 
@@ -330,7 +336,13 @@ async function saveOrder(order: Order): Promise<void> {
 
 function renderNav() {
   const { id: current } = currentRoute();
-  nav.innerHTML = `<ul>${buildTree(mergedPages(), currentOrder()).map((n) => navItem(n, current)).join('')}</ul>`;
+  const tree = buildTree(mergedPages(), currentOrder());
+  if (!navSeeded) {
+    navSeeded = true;
+    for (const n of tree) if (n.children.length > 0 && !NAV_CLOSED.has(n.path)) navOpen.add(n.path);
+    saveNavOpen();
+  }
+  nav.innerHTML = `<ul>${tree.map((n) => navItem(n, current)).join('')}</ul>`;
 }
 
 nav.addEventListener('click', (e) => {

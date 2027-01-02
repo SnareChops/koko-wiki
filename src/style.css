@@ -261,10 +261,11 @@ dialog.pageop::backdrop { background: rgb(0 0 0 / .45); }
 /* ---- sidebar folders ---- */
 nav.pages li.folder > .row { display: flex; align-items: center; gap: .1rem; }
 nav.pages li.folder > .row > a { flex: 1; }
-nav.pages ul ul { margin-left: .65rem; padding-left: 1rem; border-left: 1px solid var(--line); }
-nav.pages .twisty { flex: none; width: 1.3rem; height: 1.3rem; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; opacity: .7; }
-nav.pages .twisty::before { content: '\25B8'; display: inline-block; transition: transform .12s; }
+nav.pages ul ul { margin-left: .5rem; padding-left: .25rem; border-left: 1px solid var(--line); }
+nav.pages .twisty { flex: none; width: 1.1rem; height: 1.1rem; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; opacity: .5; font-size: 1.1rem; line-height: 1; }
+nav.pages .twisty::before { content: '\203A'; display: inline-block; transition: transform .12s; }
 nav.pages li.open > .row > .twisty::before { transform: rotate(90deg); }
+nav.pages .twisty:hover, nav.pages .twisty:focus-visible { opacity: 1; }
 nav.pages .folder-label { flex: 1; text-align: left; padding: .15rem .5rem; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; border-radius: 4px; }
 nav.pages .folder-label:hover, nav.pages .twisty:hover { background: var(--line); }
 nav.pages .navtag { display: inline-block; width: .55em; height: .55em; margin-left: .45em; border-radius: 50%; background: var(--warn); vertical-align: middle; }
