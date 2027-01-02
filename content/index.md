@@ -1,17 +1,23 @@
-# KokoNuts Wiki
+# KokoNuts 
 
-A fan wiki about **KokoNuts** (also written Koko D. Nuts), an independent English-language VTuber who streams on Twitch and YouTube.
+Koko D. Nuts is an American English [Twitch](https://twitch.tv/kokonuts) monkey themed virtual streamer (VTuber) that focuses heavily on chat interaction. Most streams have no plan and she plays off chat giving an Impromptu Standup feel to the streams. It is typical for new viewers to be heavily confused, but those who stay integrate well into the community and become part of the show itself.
 
-> Test data: these pages were compiled from a few public web sources, some of them community-edited. Treat every fact as unverified until it has a source you trust. See [Sources](sources).
+- **Debut:** 31 January 2022
+- **Language:** English
+- **Content:** "Just \Chatting" with occasional gaming content
+- **Avatar type:** Live2D
+- **Style:** crass, chaotic comedy with a distinctive personality
 
-## Start here
+## Topics
 
-- [Overview](overview): who Koko is, in brief
-- [Models and avatars](models): how the look has changed
-- [Streams and segments](streams): what the channel does
-- [Community](community): nicknames and where to find Koko
-- [Sources and open questions](sources): where this came from, and what conflicts
+- [[Models|Models and Designs]]
+- [[Streams|Streams and Events]]
+- [[Community]]
+- [[Friends|\Friends and Collaborators]]
 
 ## About this wiki
 
-New to editing? Read [Getting started](getting-started). Turn on **Edit mode**, change as many pages as you like, then submit everything as one pull request. The [Syntax cheat sheet](syntax) lists everything a page can contain.
+- [[Wiki Internals]]
+- [[Markdown]]
+
+New to editing? Read [Getting started](wiki-internals). Turn on **Edit mode**, change as many pages as you like, then submit everything as one pull request. The [Syntax cheat sheet](wiki-internals/markdown) lists everything a page can contain.
