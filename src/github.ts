@@ -3,6 +3,7 @@
 import type { Draft } from './drafts.ts';
 import { statusOf } from './drafts.ts';
 import { merge3, hasConflictMarkers } from './merge.ts';
+import { ORDER_FILE, isOrderId, mergeOrderText } from './order.ts';
 
 export interface RepoConfig {
   /** "owner/name" of the repository that holds the wiki's markdown. */
@@ -140,7 +141,10 @@ function explain(status: number, detail: string, method: string, path: string): 
   return `GitHub returned ${status} for ${method} ${path.split('?')[0]}${d}.`;
 }
 
-const filePath = (c: RepoConfig, id: string) => (c.contentDir ? `${c.contentDir}/${id}.md` : `${id}.md`);
+const filePath = (c: RepoConfig, id: string) => {
+  const name = isOrderId(id) ? ORDER_FILE : `${id}.md`; // the page order is a data file, not a page
+  return c.contentDir ? `${c.contentDir}/${name}` : name;
+};
 const mediaFilePath = (c: RepoConfig, path: string) => (c.contentDir ? `${c.contentDir}/${path}` : path);
 
 function toBase64(bytes: Uint8Array): string {
@@ -190,20 +194,32 @@ async function ensureFork(gh: GitHub, upstream: string, login: string, sleep: (m
   throw new Error('Your fork is taking a while to appear. Wait a minute and submit again.');
 }
 
-export function defaultTitle(drafts: Draft[], mediaCount = 0): string {
+export function defaultTitle(all: Draft[], mediaCount = 0): string {
+  const drafts = all.filter((d) => !isOrderId(d.id));
+  const reorder = all.length > drafts.length;
   const files = `${mediaCount} file${mediaCount === 1 ? '' : 's'}`;
-  if (drafts.length === 0) return `Add ${files}`;
-  if (mediaCount > 0) return `Update ${drafts.length} wiki page${drafts.length === 1 ? '' : 's'} and add ${files}`;
-  if (drafts.length === 1) {
-    const d = drafts[0];
-    const verb = { new: 'Add', modified: 'Update', deleted: 'Remove' }[statusOf(d)];
-    return `${verb} ${d.id}`;
+  if (!reorder) {
+    if (drafts.length === 0) return `Add ${files}`;
+    if (mediaCount > 0) return `Update ${drafts.length} wiki page${drafts.length === 1 ? '' : 's'} and add ${files}`;
+    if (drafts.length === 1) {
+      const d = drafts[0];
+      const verb = { new: 'Add', modified: 'Update', deleted: 'Remove' }[statusOf(d)];
+      return `${verb} ${d.id}`;
+    }
+    return `Update ${drafts.length} wiki pages`;
   }
-  return `Update ${drafts.length} wiki pages`;
+  const parts = [
+    drafts.length > 0 ? `update ${drafts.length} wiki page${drafts.length === 1 ? '' : 's'}` : '',
+    'reorder the menu',
+    mediaCount > 0 ? `add ${files}` : '',
+  ].filter(Boolean);
+  const text = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return text[0]!.toUpperCase() + text.slice(1);
 }
 
 export function describeChanges(drafts: Draft[], mediaPaths: string[] = []): string {
-  return [...drafts.map((d) => `- ${statusOf(d)}: \`${d.id}\``), ...mediaPaths.map((p) => `- added file: \`${p}\``)].join('\n');
+  const line = (d: Draft) => (isOrderId(d.id) ? `- reordered the menu: \`${ORDER_FILE}\`` : `- ${statusOf(d)}: \`${d.id}\``);
+  return [...drafts.map(line), ...mediaPaths.map((p) => `- added file: \`${p}\``)].join('\n');
 }
 
 /**
@@ -289,6 +305,13 @@ export async function submitChanges(input: SubmitInput): Promise<SubmitOutcome> 
   for (const d of drafts) {
     const theirs = await readFile(gh, sourceRepo, filePath(config, d.id), parentSha);
     const ours = d.text;
+    if (isOrderId(d.id) && ours !== null) {
+      // Two people's reorders never conflict: each folder's list is mine if I changed it, else the site's.
+      const merged = mergeOrderText(d.base, ours, theirs);
+      rebases.push({ id: d.id, base: theirs, text: merged });
+      if (merged !== theirs) finals.set(d.id, merged);
+      continue;
+    }
     if (ours === null) {
       if (theirs === null) continue; // already gone
       if (theirs === d.base) finals.set(d.id, null);

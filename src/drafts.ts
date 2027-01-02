@@ -6,6 +6,8 @@
 //   text === null            -> page is deleted
 //   otherwise                -> page is modified
 
+import { isOrderId } from './order.ts';
+
 export interface Draft {
   id: string;
   base: string | null;
@@ -155,8 +157,9 @@ export class DraftStore {
     return this.pending.get(id);
   }
 
+  /** Submitted pages (not the page order: read that with getPending(ORDER_DRAFT_ID)). */
   listPending(): Pending[] {
-    return [...this.pending.values()].sort((a, b) => a.id.localeCompare(b.id));
+    return [...this.pending.values()].filter((p) => !isOrderId(p.id)).sort((a, b) => a.id.localeCompare(b.id));
   }
 
   /** The text this user should treat as "the current page": their pending text, else what the site serves. */
@@ -217,8 +220,13 @@ export class DraftStore {
     return this.drafts.get(id);
   }
 
-  /** All drafts, sorted by page id. */
+  /** The changed pages, sorted by page id. (The page order is kept beside them: see listAll.) */
   list(): Draft[] {
+    return this.listAll().filter((d) => !isOrderId(d.id));
+  }
+
+  /** Every unsubmitted change: the pages, and the page order if it was changed. This is what gets submitted. */
+  listAll(): Draft[] {
     return [...this.drafts.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
 

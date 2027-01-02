@@ -28,6 +28,8 @@ Content for the articles uses a custom extended form of standard [Markdown](http
 
 Editing of this wiki done site-wide instead of article per article. Entering edit mode on the site allows changes to multiple pages all at once, and will be stored within your browser so that you can preview and check all of your changes. Submit all of your changes at once when your edits are complete.
 
+The order of the pages in the left menu can be changed too. In edit mode, press **Arrange pages**, then move entries up or down (or drag them) within their folder. The order is saved as one small file, `content/order.json`, so a reorder goes out in the same pull request as your page edits. Pages nobody has placed yet appear after the arranged ones.
+
 [VIM Motions](https://vim.rtorr.com/) are supported while editing and can be enabled through the Settings menu. Custom vim remaps can also be defined to customize to your particular taste.
 
 ## Tech Breakdown

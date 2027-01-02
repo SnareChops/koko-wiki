@@ -129,10 +129,11 @@ function inlineInto(text: string, stash: string[]): string {
 
   // Links by name. Which page the name means is decided at render time (render.ts), not here.
   s = s.replace(WIKI_RE, (whole: string, inner: string) => {
-    if (inner.includes(OPEN)) return whole // a code span can't go into an attribute: leave the text as written
     const { name, label } = splitWikiLink(inner)
-    if (name === '') return whole
-    return hold(`<a data-wikilink="${escapeAttr(name)}">${escapeHtml(label)}</a>`)
+    if (name === '' || name.includes(OPEN)) return whole // a code span or escape can't go into an attribute: leave the text as written
+    // A typed label gets the same treatment as any link text (\Emote, *emphasis*, ...); a bare name stays plain.
+    const shown = label === name ? escapeHtml(label) : inlineInto(label, stash)
+    return hold(`<a data-wikilink="${escapeAttr(name)}">${shown}</a>`)
   })
 
   s = s.replace(IMAGE_RE, (_, alt: string, attrs: string | undefined, url: string) => {

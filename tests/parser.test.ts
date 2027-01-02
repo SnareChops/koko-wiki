@@ -421,3 +421,11 @@ test('not a timestamp: bad style, too many digits, no digits, escaped, in code',
   assert.equal(parse('`<t:1543395660>`'), '<p><code>&lt;t:1543395660&gt;</code></p>')
   assert.doesNotThrow(() => parse('<t:999999999999> <t:000000000000:R>'), 'huge but in-range numbers are handled')
 })
+
+test('a [[page|label]] label can escape an emote like any other text', () => {
+  assert.equal(parse('[[Friends|\\Friends and Collaborators]]'), '<p><a data-wikilink="Friends"><span data-literal>Friends</span> and Collaborators</a></p>');
+  assert.equal(parse('[[Friends|a \\Monday b]]'), '<p><a data-wikilink="Friends">a <span data-literal>Monday</span> b</a></p>');
+  assert.equal(parse('[[Page|*loud* \\* star]]'), '<p><a data-wikilink="Page"><em>loud</em> * star</a></p>');
+  assert.equal(parse('[[Page|<b>x</b>]]'), '<p><a data-wikilink="Page">&lt;b&gt;x&lt;/b&gt;</a></p>');
+  assert.equal(parse('[[Plain name]]'), '<p><a data-wikilink="Plain name">Plain name</a></p>');
+});

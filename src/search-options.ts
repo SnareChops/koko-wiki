@@ -30,4 +30,6 @@ export interface Manifest {
    * that has any links, the [[names]] it uses and the pages its markdown links reach. Absent in old builds.
    */
   links?: Record<string, LinkHint>;
+  /** The sidebar order from content/order.json (see order.ts). Absent when the site has no such file. */
+  order?: Record<string, string[]>;
 }

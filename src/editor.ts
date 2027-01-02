@@ -38,6 +38,8 @@ export interface PageHost {
   /** Every image/audio path that can be used (the site's and the user's unsubmitted files). */
   mediaPaths(): string[];
   pageUrl(id: string): string;
+  /** A page was renamed or moved: lets the menu order follow it. Call after the drafts are saved. */
+  renamed(oldId: string, newId: string): Promise<void>;
   go(url: string): void;
   /** Turns edit mode on and shows this page in the editor. */
   edit(id: string): void;
@@ -341,6 +343,7 @@ export async function mountEditor(root: HTMLElement, id: string, host: PageHost)
       if (basis === null) await store.discard(id); // it was only ever a draft: no file to delete
       else await store.save(id, basis, null);
       for (const e of answer.plan.edits) await store.save(e.id, e.basis, e.text);
+      await host.renamed(id, target);
       host.go(host.pageUrl(target));
     } else if (act === 'delete') {
       if (id === 'index') return void alert('The home page cannot be deleted.');

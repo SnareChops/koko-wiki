@@ -11,6 +11,7 @@ import { TAGS, findTag } from '../src/tags.ts';
 import { linkHint, type LinkHint } from '../src/page-ops.ts';
 import { buildNameIndex, duplicateNames, extractWikiLinks, resolveName } from '../src/names.ts';
 import { parseEmoteConfig } from '../src/emotes.ts';
+import { ORDER_FILE, checkOrder, parseOrder, type Order } from '../src/order.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const contentDir = path.join(root, 'content');
@@ -30,7 +31,8 @@ async function walk(dir: string): Promise<string[]> {
 const everything = (await walk(contentDir)).sort();
 const files = everything.filter((f) => f.endsWith('.md'));
 const mediaFiles = everything.filter((f) => !f.endsWith('.md') && mediaKindOf(f) !== null);
-const ignored = everything.filter((f) => !f.endsWith('.md') && mediaKindOf(f) === null);
+const orderPath = path.join(contentDir, ORDER_FILE); // the sidebar order: data, not a page
+const ignored = everything.filter((f) => !f.endsWith('.md') && mediaKindOf(f) === null && f !== orderPath);
 const docs: PageDoc[] = [];
 const sources = new Map<string, string>();
 const problems: string[] = [];
@@ -67,6 +69,20 @@ for (const file of mediaFiles) {
   const dest = path.join(outDir, 'content', rel);
   await mkdir(path.dirname(dest), { recursive: true });
   await writeFile(dest, bytes);
+}
+
+// The sidebar order. Served as it is (the browser needs the exact text to submit changes to it) and
+// summarised in the manifest, so the menu can be drawn without another request.
+let order: Order | undefined;
+if (everything.includes(orderPath)) {
+  const text = await readFile(orderPath, 'utf8');
+  const problem = checkOrder(text);
+  if (problem) problems.push(`content/${ORDER_FILE}: ${problem}`);
+  else {
+    order = parseOrder(text);
+    await mkdir(path.join(outDir, 'content'), { recursive: true });
+    await writeFile(path.join(outDir, 'content', ORDER_FILE), text);
+  }
 }
 
 if (problems.length > 0) {
@@ -112,6 +128,7 @@ const manifest: Manifest = {
   pages: docs.map(({ id, name, tag }) => ({ id, name, ...(tag ? { tag } : {}) })),
   media: media.sort(),
   links,
+  ...(order ? { order } : {}),
 };
 await mkdir(outDir, { recursive: true });
 await writeFile(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
@@ -130,6 +147,13 @@ for (const [id, text] of sources) {
     const r = resolveName(nameIndex, name);
     if (r.status === 'missing') warnings.push(`content/${id}.md: [[${name}]] matches no page`);
     else if (r.status === 'ambiguous') warnings.push(`content/${id}.md: [[${name}]] matches several pages (${r.ids.join(', ')})`);
+  }
+}
+if (order) {
+  // Names in the order file that match nothing are harmless (ignored), but usually a leftover worth cleaning up.
+  const exists = (p: string) => docs.some((d) => d.id === p || d.id.startsWith(`${p}/`));
+  for (const [folder, names] of Object.entries(order)) {
+    for (const n of names) if (!exists(folder === '' ? n : `${folder}/${n}`)) warnings.push(`content/${ORDER_FILE}: "${folder === '' ? n : `${folder}/${n}`}" is listed but there is no such page or folder`);
   }
 }
 for (const d of docs) if (d.tag !== null && findTag(d.tag) === null) warnings.push(`content/${d.id}.md: unknown tag "${d.tag}" (known: ${TAGS.map((t) => t.id).join(', ')})`);

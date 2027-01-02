@@ -12,6 +12,8 @@ import { parseConfig } from './github.ts';
 import { makeDoc, pageName, searchTermsForId, slugify, validatePageId } from './page-info.ts';
 import type { PageOpsEnv } from './page-ops.ts';
 import { buildTree, foldersOf, labelOf, type TreeNode } from './nav-tree.ts';
+import { ORDER_DRAFT_ID, ORDER_FILE, isEmptyOrder, parseOrder, renameInOrder, serializeOrder, type Order } from './order.ts';
+import { openArrangeDialog } from './arrange-dialog.ts';
 import { findTag, tagChip } from './tags.ts';
 import { tagOf } from './frontmatter.ts';
 import { parseRoute, routeHash } from './route.ts';
@@ -46,6 +48,7 @@ app.innerHTML = `
   <div class="editbar" hidden>
     <span class="editbar-msg"></span>
     <span class="spacer"></span>
+    <button type="button" data-act="arrange" hidden>Arrange pages</button>
     <button type="button" class="primary" data-act="review">Review &amp; submit <span class="count">0</span></button>
   </div>
   <p class="banner warn" id="no-persist" hidden>Drafts can't be stored by this browser (private mode?), so edits will be lost when the tab closes.</p>
@@ -77,6 +80,7 @@ const modeToggle = app.querySelector<HTMLButtonElement>('.mode-toggle')!;
 const editbar = app.querySelector<HTMLElement>('.editbar')!;
 const editbarMsg = app.querySelector<HTMLElement>('.editbar-msg')!;
 const reviewBtn = app.querySelector<HTMLButtonElement>('[data-act="review"]')!;
+const arrangeBtn = app.querySelector<HTMLButtonElement>('[data-act="arrange"]')!;
 const newForm = app.querySelector<HTMLFormElement>('.new-page')!;
 
 // ---------------------------------------------------------------- data
@@ -126,11 +130,12 @@ let editMode = (() => { try { return localStorage.getItem(MODE_KEY) === '1'; } c
 /** What the site serves right now. null = no such page; rejects on network/server errors. */
 const liveCache = new Map<string, Promise<string | null>>();
 function live(id: string): Promise<string | null> {
-  // The manifest lists every page the site has, so unknown ids need no request (and no 404 noise).
-  if (validatePageId(id) || !knownIds.has(id)) return Promise.resolve(null);
+  // The manifest lists every page the site has (and says whether there is an order file), so unknown ids need no request (and no 404 noise).
+  const isOrder = id === ORDER_DRAFT_ID;
+  if (isOrder ? manifest.order === undefined : validatePageId(id) || !knownIds.has(id)) return Promise.resolve(null);
   let p = liveCache.get(id);
   if (!p) {
-    p = fetch(`${ASSETS}wiki/content/${id}.md`, FRESH).then((res) => {
+    p = fetch(`${ASSETS}wiki/content/${isOrder ? ORDER_FILE : `${id}.md`}`, FRESH).then((res) => {
       // `vite dev` answers unknown paths with the app shell (200, text/html); static hosts send 404.
       if (res.status === 404 || /html/i.test(res.headers.get('content-type') ?? '')) return null;
       if (!res.ok) throw new Error(`HTTP ${res.status} loading ${id}`);
@@ -214,6 +219,12 @@ const host: PageHost = {
   mediaPaths: () => [...new Set([...store.listMedia().map((m) => m.path), ...liveMedia])].sort(),
   hasLiveMedia: (path) => liveMedia.has(path),
   pageUrl,
+  async renamed(oldId, newId) {
+    // A renamed page keeps its place in the menu (when it stays in its folder).
+    const still = mergedPages().some((p) => !p.deleted && (p.id === oldId || p.id.startsWith(`${oldId}/`)));
+    const next = renameInOrder(currentOrder(), oldId, newId, still);
+    if (next !== currentOrder()) await saveOrder(next);
+  },
   go(url) {
     if (location.hash === url) void showRoute();
     else location.hash = url; // fires `hashchange`, which renders
@@ -301,9 +312,25 @@ function navItem(n: TreeNode<NavPage>, current: string): string {
     `<ul${open ? '' : ' hidden'}>${n.children.map((c) => navItem(c, current)).join('')}</ul></li>`;
 }
 
+/** The menu order this user should see: their own change, else the one they submitted, else the site's. */
+function currentOrder(): Order {
+  const d = store.get(ORDER_DRAFT_ID);
+  if (d) return parseOrder(d.text);
+  const p = store.getPending(ORDER_DRAFT_ID);
+  return p ? parseOrder(p.text) : (manifest.order ?? {});
+}
+
+/** Records a new menu order as a draft (or drops the draft when it equals what the site has). */
+async function saveOrder(order: Order): Promise<void> {
+  const liveText = await live(ORDER_DRAFT_ID);
+  const basis = store.basis(ORDER_DRAFT_ID, liveText);
+  // No order at all and no file to overwrite: there is nothing to say.
+  await store.save(ORDER_DRAFT_ID, basis, isEmptyOrder(order) && basis === null ? null : serializeOrder(order));
+}
+
 function renderNav() {
   const { id: current } = currentRoute();
-  nav.innerHTML = `<ul>${buildTree(mergedPages()).map((n) => navItem(n, current)).join('')}</ul>`;
+  nav.innerHTML = `<ul>${buildTree(mergedPages(), currentOrder()).map((n) => navItem(n, current)).join('')}</ul>`;
 }
 
 nav.addEventListener('click', (e) => {
@@ -328,15 +355,21 @@ function renderChrome() {
   modeToggle.setAttribute('aria-pressed', String(editMode));
   editbar.hidden = !editMode && n === 0;
   countEl.textContent = String(n);
+  arrangeBtn.hidden = !editMode;
   const pageCount = store.list().length;
-  const fileCount = n - pageCount;
-  const what = [pageCount ? `${pageCount} page${pageCount === 1 ? '' : 's'}` : '', fileCount ? `${fileCount} file${fileCount === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+  const reordered = store.get(ORDER_DRAFT_ID) !== undefined;
+  const fileCount = n - pageCount - (reordered ? 1 : 0);
+  const what = [
+    pageCount ? `${pageCount} page${pageCount === 1 ? '' : 's'}` : '',
+    reordered ? 'the menu order' : '',
+    fileCount ? `${fileCount} file${fileCount === 1 ? '' : 's'}` : '',
+  ].filter(Boolean).join(' and ');
   countEl.hidden = n === 0;
   reviewBtn.disabled = n === 0;
   editbarMsg.textContent = editMode
     ? n === 0
       ? 'Edit mode is on. Change as many pages as you like: edits are saved on this device and submitted together.'
-      : `Edit mode is on. ${what} changed so far. Keep going, then submit them all at once.`
+      : `Edit mode is on. ${what[0]!.toUpperCase()}${what.slice(1)} changed so far. Keep going, then submit them all at once.`
     : `You have unsubmitted changes: ${what}.`;
 }
 
@@ -528,6 +561,13 @@ newForm.addEventListener('submit', (e) => {
 
 modeToggle.addEventListener('click', () => setEditMode(!editMode));
 reviewBtn.addEventListener('click', () => review.open());
+arrangeBtn.addEventListener('click', () => {
+  void openArrangeDialog({
+    pages: () => mergedPages().filter((p) => !p.deleted).map(({ id, name }) => ({ id, name })),
+    order: currentOrder,
+    save: saveOrder,
+  }).catch((err) => alert(err instanceof Error ? err.message : String(err)));
+});
 
 // ---------------------------------------------------------------- search
 
@@ -572,6 +612,6 @@ syncSearchOverlay();
 await showRoute();
 
 // A page you submitted stops being "pending" once the site itself serves that text (PR merged and deployed).
-for (const p of store.listPending()) {
+for (const p of [...store.listPending(), ...(store.getPending(ORDER_DRAFT_ID) ? [store.getPending(ORDER_DRAFT_ID)!] : [])]) {
   live(p.id).then((text) => (text === p.text ? store.forgetPending(p.id) : undefined), () => {});
 }

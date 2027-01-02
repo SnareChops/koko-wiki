@@ -1,6 +1,7 @@
 // The sidebar as a tree that mirrors the folders under content/. Pure.
 
 import { defaultTitle } from './page-info.ts';
+import type { Order } from './order.ts';
 
 export interface TreePage {
   id: string;
@@ -19,8 +20,11 @@ export interface TreeNode<P extends TreePage> {
 
 export const labelOf = (n: TreeNode<TreePage>): string => n.page?.name ?? defaultTitle(n.name);
 
-/** Folders first, then pages, each A-Z; the home page ("index") always on top. */
-export function buildTree<P extends TreePage>(pages: Iterable<P>): TreeNode<P>[] {
+/**
+ * Folders first, then pages, each A-Z; the home page ("index") always on top. An `order` (see order.ts)
+ * puts the entries it lists first, in its order; the rest follow in the usual way.
+ */
+export function buildTree<P extends TreePage>(pages: Iterable<P>, order: Order = {}): TreeNode<P>[] {
   const roots: TreeNode<P>[] = [];
   const byPath = new Map<string, TreeNode<P>>();
   const node = (path: string): TreeNode<P> => {
@@ -33,12 +37,18 @@ export function buildTree<P extends TreePage>(pages: Iterable<P>): TreeNode<P>[]
     return n;
   };
   for (const p of pages) node(p.id).page = p;
-  const order = (a: TreeNode<P>, b: TreeNode<P>) =>
-    (a.path === 'index' ? -1 : b.path === 'index' ? 1 : 0) ||
+  const usual = (a: TreeNode<P>, b: TreeNode<P>) =>
     Number(b.children.length > 0) - Number(a.children.length > 0) ||
     labelOf(a).localeCompare(labelOf(b), undefined, { sensitivity: 'base', numeric: true });
-  const sortAll = (list: TreeNode<P>[]) => { list.sort(order); list.forEach((n) => sortAll(n.children)); };
-  sortAll(roots);
+  const sortAll = (list: TreeNode<P>[], folder: string) => {
+    const listed = new Map<string, number>((order[folder] ?? []).map((name, i) => [name, i]));
+    list.sort((a, b) =>
+      (a.path === 'index' ? -1 : b.path === 'index' ? 1 : 0) ||
+      (listed.get(a.name) ?? Infinity) - (listed.get(b.name) ?? Infinity) || // Infinity - Infinity is NaN: falls through
+      usual(a, b));
+    list.forEach((n) => sortAll(n.children, n.path));
+  };
+  sortAll(roots, '');
   return roots;
 }
 

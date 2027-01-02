@@ -6,8 +6,9 @@
 #   - the author is listed in the repository variable TRUSTED_EDITORS (comma separated GitHub
 #     logins) AND still has write access to this repository
 #   - the PR branch lives in this repository (not a fork) and targets the default branch
-#   - every changed file is a wiki page or media file under content/ (nothing in src/, scripts/,
-#     .github/, wiki.config.json ... so a stolen token cannot ship code through this path)
+#   - every changed file is a wiki page or media file under content/, or the menu order file
+#     content/order.json (data only). Nothing in src/, scripts/, .github/, wiki.config.json ...
+#     so a stolen token cannot ship code through this path
 #   - the PR head is still the commit that was built (a newer push gets its own build + run)
 #
 # This workflow runs with write permissions from the default branch, so it must NEVER check out
@@ -94,7 +95,7 @@ jobs:
             for f in "$file" "$previous"; do
               [[ -z "$f" ]] && continue
               [[ "$f" == *..* || "$f" == */.* ]] && skip "suspicious path in the PR"
-              [[ "$f" =~ $allowed ]] || skip "PR touches '$f', which is outside the wiki content"
+              [[ "$f" == "content/order.json" || "$f" =~ $allowed ]] || skip "PR touches '$f', which is outside the wiki content"
             done
           done < <(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
                      --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv')

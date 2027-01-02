@@ -4,6 +4,7 @@ import type { PageHost } from './editor.ts';
 import { hasConflictMarkers } from './merge.ts';
 import { extractMediaRefs, formatSize, mediaKindOf } from './media.ts';
 import { submitChanges, defaultTitle, describeChanges, type Issue, type RepoConfig } from './github.ts';
+import { ORDER_DRAFT_ID, isOrderId } from './order.ts';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -104,10 +105,11 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
 
   function renderList() {
     $('.nopersist').hidden = store.persistent;
-    const drafts = store.list();
+    const drafts = store.listAll(); // the pages, and the menu order if it was changed
     const pending = store.listPending();
+    const orderPending = store.getPending(ORDER_DRAFT_ID);
     // Only files some changed page actually uses are uploaded; others are left out (and say so).
-    const referenced = new Set(drafts.flatMap((d) => (d.text === null ? [] : extractMediaRefs(d.text, d.id))));
+    const referenced = new Set(drafts.flatMap((d) => (d.text === null || isOrderId(d.id) ? [] : extractMediaRefs(d.text, d.id))));
     const newFiles = store.newMedia();
     const usedFiles = newFiles.filter((m) => referenced.has(m.path));
     const sentFiles = store.listMedia().filter((m) => m.submitted);
@@ -121,6 +123,18 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
     const draftRows = drafts.map((d) => {
       const status = statusOf(d);
       const open = expanded.has(d.id);
+      if (isOrderId(d.id)) {
+        return `<section class="change" data-id="${esc(d.id)}">
+        <header>
+          <span class="chip ${status}">${status}</span>
+          <span>Menu order</span>
+          <span class="spacer"></span>
+          <button type="button" data-act="toggle">${open ? 'Hide changes' : 'Show changes'}</button>
+          <button type="button" data-act="discard">Discard</button>
+        </header>
+        <pre class="diff" ${open ? '' : 'hidden'}>${open ? diffHtml(d) : ''}</pre>
+      </section>`;
+      }
       const marked = d.text !== null && hasConflictMarkers(d.text);
       return `<section class="change" data-id="${esc(d.id)}">
         <header>
@@ -136,6 +150,15 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
         <pre class="diff" ${open ? '' : 'hidden'}>${open ? diffHtml(d) : ''}</pre>
       </section>`;
     });
+    const orderPendingRow = orderPending
+      ? `<section class="change pending" data-id="${esc(ORDER_DRAFT_ID)}"><header>
+        <span class="chip pending">submitted</span>
+        <span>Menu order</span>
+        <span class="spacer"></span>
+        <a href="${esc(orderPending.url)}" target="_blank" rel="noopener noreferrer">PR #${orderPending.pr}</a>
+        <button type="button" data-act="forget" title="Stop showing the submitted order (use this if the PR was closed without merging)">Forget</button>
+      </header></section>`
+      : '';
     const pendingRows = pending.map(
       (p) => `<section class="change pending" data-id="${esc(p.id)}"><header>
         <span class="chip pending">submitted</span>
@@ -167,11 +190,12 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
       (drafts.length === 0 && newFiles.length === 0
         ? '<p class="empty">No changes yet. Turn on edit mode and change any pages (or add images and audio); come back here to submit them all at once.</p>'
         : `<h3>Ready to submit</h3>${draftRows.join('')}${newFiles.map(fileRow).join('')}`) +
-      (pending.length || sentFiles.length ? `<h3>Submitted, waiting for the site to update</h3>${pendingRows.join('')}${sentRows.join('')}` : '');
+      (pending.length || sentFiles.length || orderPending ? `<h3>Submitted, waiting for the site to update</h3>${orderPendingRow}${pendingRows.join('')}${sentRows.join('')}` : '');
 
     // Informational: has the live site's copy moved since this edit started? (It is merged at submit time.)
     const mine = ++renderId;
     for (const d of drafts) {
+      if (isOrderId(d.id)) continue; // reorders are merged folder by folder at submit time; nothing to warn about
       if (store.getPending(d.id)) continue; // base is our own PR's text, not the site's
       host.live(d.id).then((liveNow) => {
         const note =
@@ -217,8 +241,8 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
 
   async function submit() {
     if (busy || !opts.config) return;
-    const drafts = store.list();
-    const referencedNow = new Set(drafts.flatMap((d) => (d.text === null ? [] : extractMediaRefs(d.text, d.id))));
+    const drafts = store.listAll();
+    const referencedNow = new Set(drafts.flatMap((d) => (d.text === null || isOrderId(d.id) ? [] : extractMediaRefs(d.text, d.id))));
     const files = store.newMedia().filter((m) => referencedNow.has(m.path));
     const token = field('token').value.trim();
     issuesEl.innerHTML = '';
@@ -238,7 +262,12 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
       progress.textContent = '';
       if (out.status === 'submitted') {
         await store.markSubmitted(drafts, out.committed, { number: out.prNumber, url: out.prUrl }, [...out.committedMedia, ...out.existingMedia]);
-        const sent = [out.files ? `${out.files} page${out.files === 1 ? '' : 's'}` : '', out.mediaFiles ? `${out.mediaFiles} file${out.mediaFiles === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ');
+        const pageCount = out.committed.filter((c) => !isOrderId(c.id)).length;
+        const sent = [
+          pageCount ? `${pageCount} page${pageCount === 1 ? '' : 's'}` : '',
+          out.committed.length > pageCount ? 'the menu order' : '',
+          out.mediaFiles ? `${out.mediaFiles} file${out.mediaFiles === 1 ? '' : 's'}` : '',
+        ].filter(Boolean).join(' and ');
         success.innerHTML = `Submitted ${sent} ${out.appended ? 'to your open' : 'in a new'} pull request:
           <a href="${esc(out.prUrl)}" target="_blank" rel="noopener noreferrer">#${out.prNumber}</a>.
           These pages keep showing your text until the pull request is merged and the site updates.`;
@@ -273,7 +302,7 @@ export function createReviewDialog(host: PageHost, opts: ReviewOptions): { open(
       if (!expanded.delete(id)) expanded.add(id);
       renderList();
     } else if (act === 'discard' && id) {
-      if (confirm(`Discard your changes to "${id}"?`)) await store.discard(id);
+      if (confirm(isOrderId(id) ? 'Discard your changes to the menu order?' : `Discard your changes to "${id}"?`)) await store.discard(id);
     } else if (act === 'discard-file' && btn.dataset.path) {
       if (confirm(`Discard the file "${btn.dataset.path}"? Pages that use it will show a "not found" note.`)) await store.removeMedia(btn.dataset.path);
       btn.closest('.issue')?.remove();
