@@ -1,0 +1,20 @@
+{
+  "": [
+    "streams",
+    "videos",
+    "models",
+    "friends",
+    "monkeys",
+    "community",
+    "wiki-internals"
+  ],
+  "community": [
+    "moderators",
+    "inside-jokes",
+    "notable-viewers"
+  ],
+  "wiki-internals": [
+    "rules",
+    "markdown"
+  ]
+}
